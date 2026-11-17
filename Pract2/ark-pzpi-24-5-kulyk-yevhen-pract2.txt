@@ -1,0 +1,1016 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+Кафедра програмної інженерії
+ЗВІТ
+до практичного завдання №2
+з дисципліни «Аналіз та рефакторинг коду»
+на тему: «Методи рефакторингу коду
+програмного забезпечення»
+
+Виконав:
+ст. гр. ПЗПІ-24-5
+Кулик Євген
+Перевірив:
+ст. викладач кафедри ПІ
+Сокорчук Ігор Петрович
+Харків 2026
+1 ІСТОРІЯ ЗМІН
+Зміни до звіту, їх дати та версії наведено в таблиці 1.1.
+Таблиця 1.1 — Історія змін
+№ | Дата | Версія звіту | Опис змін та виправлень
+1 | 16.11.2026 | 0.1 | Створено розділ «Завдання», обрано проєкт і три методи рефакторингу
+2 | 16.11.2026 | 0.2 | Створено розділ «Опис виконаної роботи»: опис трьох методів рефакторингу з кодом до і після, перевірка збереження поведінки
+3 | 16.11.2026 | 0.3 | Створено розділи «Висновки», «Використані джерела» та додатки А–В
+4 | 17.11.2026 | 0.4 | Додано слайди презентації (додаток Б), посилання на відеозапис і хронологічний опис доповіді (додаток А)
+2 ЗАВДАННЯ
+Відповідно до методичних вказівок до практичних занять необхідно обрати три методи рефакторингу коду з книги Мартіна Фаулера «Refactoring. Improving the Design of Existing Code» [1], навести приклади власного програмного коду, який потребує покращення, та продемонструвати на ньому застосування обраних методів. Кожен метод рефакторингу має супроводжуватися описом проблеми, яку він вирішує, кодом до і після застосування методу та поясненням переваг отриманого коду.
+Мета роботи – навчитися виявляти проблеми в програмному коді та усувати їх за допомогою методів рефакторингу без зміни зовнішньої поведінки програми.
+Для виконання завдання обрано власний проєкт – гру Tomb of the Mask, написану мовою Python з використанням бібліотеки pygame [2]. Обрано методи рефакторингу Pull Up Method (підняття методу), Replace Array with Object (заміна масиву об’єктом) і Replace Parameter with Method (заміна параметра викликом методу). Методи узгоджено з викладачем, серед студентів групи ПЗПІ-24-5 вони не повторюються.
+Відповідно до завдання результати роботи представлено у вигляді доповіді, презентації з 12 слайдів українською мовою (додаток Б), відеозапису доповіді тривалістю 7–9 хв, завантаженого на YouTube (додаток А), та цього звіту, оформленого відповідно до ДСТУ 3008:2015. Програмний код до і після рефакторингу розміщено в репозиторії GitHub (додаток В).
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+3.1 Проєкт і обрані методи рефакторингу
+Рефакторинг – це зміна внутрішньої структури програмного забезпечення, яка полегшує розуміння його роботи та спрощує подальші зміни, не змінюючи спостережуваної поведінки програми [1]. Рефакторинг виконують невеликими кроками: після кожного кроку програма має залишатися працездатною, а її поведінку перевіряють тестами. Мета рефакторингу – покращення якості коду (читабельності, підтримуваності, придатності до розширення), а не додавання нових можливостей.
+Tomb of the Mask – аркадна гра-лабіринт: гравець рухається в обраному напрямку до найближчої стіни, збирає монети й кристали, оминає кажанів і лавові стіни. Коли на рівні не залишається монет, відкривається портал на наступний рівень. Рівні генеруються процедурно, а за кристали в магазині купують нові скіни персонажа.
+Проєкт має таку структуру:
+– main.py – головний цикл гри: передає події поточній сцені, викликає її методи update і draw та перемикає сцени за значенням атрибута next_scene;
+– game/settings.py – глобальні налаштування: розміри вікна, гучність, кількість кристалів, список скінів;
+– game/level.py – карта рівня LEVEL_MAP, перевірки клітинок і відмальовування рівня;
+– game/level_generator.py, game/player.py, game/bat.py – генерація рівнів, гравець і вороги;
+– game/scenes/ – сцени гри: лобі (lobby.py), магазин скінів (shop.py), налаштування (settings_scene.py) та ігрова сцена (game_scene.py).
+Під час аналізу коду виявлено три проблеми, які Фаулер описує як «запахи коду» (code smells) [1]: дублювання коду в сценах, зберігання пунктів меню у вигляді кортежів і передавання у функцію параметра, який вона може обчислити сама. Для кожної проблеми з каталогу методів рефакторингу [1, 3] обрано метод, призначений саме для неї (таблиця 3.1).
+Таблиця 3.1 — Обрані методи рефакторингу
+№ | Метод рефакторингу | Проблема в коді | Де застосовано
+1 | Pull Up Method (підняття методу) | Метод draw_crystal_ui скопійовано в три сцени; базовий клас BaseScene існує, але не використовується | game/scenes/base_scene.py, lobby.py, shop.py, game_scene.py
+2 | Replace Array with Object (заміна масиву об’єктом) | Пункти меню зберігаються як кортежі («підпис», «дія»), значення елементів визначає лише позиція | game/scenes/menu_item.py, lobby.py, settings_scene.py
+3 | Replace Parameter with Method (заміна параметра викликом методу) | Сцена обчислює, чи відкритий портал, і передає прапорець у draw_level, хоча рівень може визначити це сам | game/level.py, game_scene.py
+3.2 Метод Pull Up Method (підняття методу)
+3.2.1 Опис проблеми
+У правому верхньому куті лобі, магазину та ігрової сцени відображається плашка з кількістю зібраних кристалів. Метод draw_crystal_ui, який її малює, вручну скопійовано в три класи: LobbyScene, ShopScene і GameScene. У проєкті вже був базовий клас BaseScene з методами handle_event, update і draw, але жодна сцена його не наслідувала, тобто він залишався невикористаним кодом.
+Копії методу вже почали розходитися (таблиця 3.2): у ShopScene малювання іконки кристала винесено в окремий метод draw_crystal_icon, у двох інших сценах той самий код вбудовано в draw_crystal_ui, а GameScene використовує інші відступи. З коду неможливо зрозуміти, які відмінності зроблено навмисно, а які з’явилися випадково.
+Таблиця 3.2 — Відмінності між копіями методу draw_crystal_ui
+Сцена | Шрифт числа | Відступ праворуч, px | Відступ згори, px | Контур іконки, px
+LobbyScene | ui_font (Arial 24) | 20 | 20 | 2
+ShopScene | item_font (Arial 28) | 20 | 20 | 1
+GameScene | font (Arial 24, жирний) | 15 | 10 | 2
+Таке дублювання є найпоширенішим запахом коду – Duplicate Code [1, 4]. Воно призводить до таких проблем:
+– щоб змінити вигляд плашки (колір, розмір, форму іконки), потрібно знайти й однаково виправити три місця, і пропуск одного з них дає різний вигляд сцен;
+– читач не може відрізнити навмисні відмінності між копіями від випадкових;
+– кожна нова сцена з лічильником кристалів отримала б ще одну копію методу;
+– невикористаний клас BaseScene вводить в оману: він створює враження, що спільна поведінка сцен уже винесена в базовий клас.
+Pull Up Method є оптимальним методом для цієї ситуації, оскільки він призначений саме для випадку, коли кілька підкласів містять методи з однаковим призначенням [1, 5]. Базовий клас уже існував, тож для застосування методу не потрібно було створювати нову ієрархію. Альтернативою могло бути винесення коду в окрему функцію модуля, проте метод працює з об’єктом сцени й викликає інший метод сцени (draw_crystal_icon), тому природним місцем для нього є базовий клас.
+3.2.2 Код до рефакторингу
+Файл game/scenes/lobby.py, рядки 100–126:
+100          self.draw_crystal_ui(screen)
+101  
+102      def draw_crystal_ui(self, screen):
+103          amount = game.settings.TOTAL_CRYSTALS
+104          text_surf = self.ui_font.render(str(amount), True, (255, 255, 255))
+105          
+106          box_width = text_surf.get_width() + 50
+107          box_height = 36
+108          x = WIDTH - box_width - 20
+109          y = 20
+110  
+111          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+112          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+113  
+114          icon_cx = x + 20
+115          icon_cy = y + box_height // 2
+116          r = 8
+117          points = [
+118              (icon_cx, icon_cy - r - 2),
+119              (icon_cx + r, icon_cy),
+120              (icon_cx, icon_cy + r + 2),
+121              (icon_cx - r, icon_cy)
+122          ]
+123          pygame.draw.polygon(screen, (0, 255, 255), points)
+124          pygame.draw.polygon(screen, (255, 255, 255), points, 2)
+125  
+126          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+Файл game/scenes/shop.py, рядки 128–151:
+128      def draw_crystal_ui(self, screen):
+129          amount = game.settings.TOTAL_CRYSTALS
+130          text_surf = self.item_font.render(str(amount), True, (255, 255, 255))
+131          
+132          box_width = text_surf.get_width() + 50
+133          box_height = 36
+134          x = WIDTH - box_width - 20
+135          y = 20
+136  
+137          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+138          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+139  
+140          self.draw_crystal_icon(screen, x + 20, y + box_height // 2, 8, (0, 255, 255))
+141          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+142  
+143      def draw_crystal_icon(self, screen, cx, cy, r, color):
+144          points = [
+145              (cx, cy - r - 2),
+146              (cx + r, cy),
+147              (cx, cy + r + 2),
+148              (cx - r, cy)
+149          ]
+150          pygame.draw.polygon(screen, color, points)
+151          pygame.draw.polygon(screen, (255, 255, 255), points, 1)
+Файл game/scenes/game_scene.py, рядки 342–358:
+342      def draw_crystal_ui(self, screen):
+343          amount = game.settings.TOTAL_CRYSTALS
+344          text_surf = self.font.render(str(amount), True, (255, 255, 255))
+345          box_width = text_surf.get_width() + 50
+346          box_height = 36
+347          x = screen.get_width() - box_width - 15
+348          y = 10
+349          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+350          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+351          
+352          icon_cx = x + 20
+353          icon_cy = y + box_height // 2
+354          r = 8
+355          points = [(icon_cx, icon_cy - r - 2), (icon_cx + r, icon_cy), (icon_cx, icon_cy + r + 2), (icon_cx - r, icon_cy)]
+356          pygame.draw.polygon(screen, (0, 255, 255), points)
+357          pygame.draw.polygon(screen, (255, 255, 255), points, 2)
+358          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+3.2.3 Пояснення методу
+Суть методу Pull Up Method: якщо в підкласах є методи, які виконують однакову роботу, їх роблять ідентичними й переносять у суперклас, а копії в підкласах видаляють [1, 5]. Якщо копії трохи відрізняються, відмінності спочатку виносять у параметри. У проєкті метод застосовано такими кроками:
+– порівняно три копії й визначено відмінності між ними (таблиця 3.2);
+– відмінності винесено в параметри font, right, top і outline; значення за замовчуванням відповідають плашці в лобі, тому виклик без додаткових аргументів відтворює саме її вигляд;
+– константу WIDTH замінено на screen.get_width(), щоб базовий клас не залежав від налаштувань конкретної сцени (так уже було зроблено в копії з GameScene);
+– метод draw_crystal_ui разом із допоміжним методом draw_crystal_icon перенесено в BaseScene, а вбудований код іконки замінено викликом draw_crystal_icon;
+– класи LobbyScene, ShopScene і GameScene оголошено нащадками BaseScene, а рядок self.next_scene = None в їхніх конструкторах замінено викликом super().__init__();
+– локальні копії методів видалено, а їхні виклики замінено викликами методу базового класу з параметрами, що відтворюють попередній вигляд кожної сцени;
+– після змін виконано перевірку, що всі сцени відображаються так само, як до рефакторингу (підрозділ 3.5).
+3.2.4 Код після рефакторингу
+Файл game/scenes/base_scene.py, рядки 18–43 (повний текст файлу наведено в додатку В.1):
+18      def draw_crystal_ui(self, screen, font, right=20, top=20, outline=2):
+19          """Плашка з кількістю кристалів у правому верхньому куті."""
+20          amount = game.settings.TOTAL_CRYSTALS
+21          text_surf = font.render(str(amount), True, (255, 255, 255))
+22  
+23          box_width = text_surf.get_width() + 50
+24          box_height = 36
+25          x = screen.get_width() - box_width - right
+26          y = top
+27  
+28          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+29          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+30  
+31          self.draw_crystal_icon(screen, x + 20, y + box_height // 2, 8, (0, 255, 255), outline)
+32          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+33  
+34      def draw_crystal_icon(self, screen, cx, cy, r, color, outline=2):
+35          """Ромб-кристал із білим контуром."""
+36          points = [
+37              (cx, cy - r - 2),
+38              (cx + r, cy),
+39              (cx, cy + r + 2),
+40              (cx - r, cy),
+41          ]
+42          pygame.draw.polygon(screen, color, points)
+43          pygame.draw.polygon(screen, (255, 255, 255), points, outline)
+Файл game/scenes/lobby.py – наслідування та виклик методу базового класу:
+  5  from game.scenes.base_scene import BaseScene
+     ...
+  8  class LobbyScene(BaseScene):
+  9      def __init__(self):
+ 10          super().__init__()
+     ...
+102          self.draw_crystal_ui(screen, self.ui_font)
+Файл game/scenes/shop.py:
+  5  from game.scenes.base_scene import BaseScene
+     ...
+  7  class ShopScene(BaseScene):
+  8      def __init__(self):
+  9          super().__init__()
+     ...
+ 80          self.draw_crystal_ui(screen, self.item_font, outline=1)
+     ...
+127                  self.draw_crystal_icon(screen, icon_cx, icon_cy, 6, (0, 255, 255), outline=1)
+Файл game/scenes/game_scene.py:
+ 10  from game.scenes.base_scene import BaseScene
+     ...
+ 13  class GameScene(BaseScene):
+ 14      def __init__(self):
+ 15          super().__init__()
+     ...
+327          self.draw_crystal_ui(screen, self.font, right=15, top=10)
+Зміну структури класів показано на рисунку 3.1.
+
+Рисунок 3.1 — Ієрархія класів сцен до і після застосування методу Pull Up Method
+3.2.5 Переваги отриманого коду
+Застосування методу Pull Up Method дало такі переваги:
+– код плашки існує в одному місці: 66 рядків у трьох копіях замінено 26 рядками в базовому класі, тому зміна вигляду плашки виконується один раз для всіх сцен (принцип DRY – «не повторюйся» [6]);
+– відмінності між сценами стали явними іменованими параметрами (font, right, top, outline), тож одразу видно, що вони навмисні;
+– нова сцена отримує лічильник кристалів через успадкування без копіювання коду;
+– клас BaseScene тепер справді задає спільний інтерфейс сцен (handle_event, update, draw), з яким працює головний цикл у main.py, і містить їхню спільну поведінку;
+– зменшено обсяг класів сцен: LobbyScene – на 24 рядки, ShopScene – на 23 рядки, GameScene – на 18 рядків.
+3.3 Метод Replace Array with Object (заміна масиву об’єктом)
+3.3.1 Опис проблеми
+Пункти меню в лобі та в налаштуваннях зберігаються як список кортежів, наприклад ("START GAME", "game"): нульовий елемент – підпис на екрані, перший – дія, яку виконує пункт. Значення кожного елемента визначається лише його позицією, тому код, що читає меню, має вигляд _, action = self.menu_items[...] або for i, (label, _) in enumerate(...). Щоб зрозуміти, що означають елементи, потрібно знайти місце, де створюється список.
+Такий спосіб зберігання даних спричиняє такі проблеми:
+– читач має пам’ятати порядок елементів у кортежі, а назви label і action з’являються лише в місцях розпакування;
+– якщо переплутати порядок під час розпакування, помилки виконання не буде – програма просто покаже дію замість підпису або перейде не на ту сцену;
+– додавання нового поля (наприклад, підказки до пункту меню) змінює кількість елементів кортежу й вимагає виправити всі п’ять місць розпакування у двох файлах;
+– використання простих структур даних замість окремого типу є запахом коду Primitive Obsession [1, 7].
+Метод Replace Array with Object призначений саме для масиву, різні елементи якого означають різні речі [1, 8]. Кортеж у Python – це незмінна впорядкована послідовність, яка в цьому коді виконує ту саму роль, що й масив у прикладі Фаулера, тому метод застосовується без змін.
+3.3.2 Код до рефакторингу
+Файл game/scenes/lobby.py:
+13          self.menu_items = [
+14              ("START GAME", "game"),
+15              ("SKINS SHOP", "shop"),
+16              ("SETTINGS", "settings"),
+17          ]
+    ...
+61                  _, action = self.menu_items[self.selected_index]
+    ...
+86          for i, (label, _) in enumerate(self.menu_items):
+87              is_selected = i == self.selected_index
+88              color = (255, 215, 120) if is_selected else (220, 220, 220)
+89              text = self.text_font.render(label, True, color)
+Файл game/scenes/settings_scene.py:
+ 11          self.menu_items = [
+ 12              ("MUSIC VOLUME", "music_volume"),
+ 13              ("SFX VOLUME", "sfx_volume"),
+ 14              ("BACK", "back"),
+ 15          ]
+     ...
+ 74                  _, action = self.menu_items[self.selected_index]
+     ...
+ 84          _, action = self.menu_items[self.selected_index]
+     ...
+111          for i, (label, action) in enumerate(self.menu_items):
+112              y = base_y + i * 90
+113              is_selected = i == self.selected_index
+114              color = (255, 215, 120) if is_selected else (220, 220, 220)
+115              text = self.text_font.render(label, True, color)
+116              screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
+117  
+118              if action in ("music_volume", "sfx_volume"):
+119                  value = game.settings.MUSIC_VOLUME if action == "music_volume" else game.settings.SFX_VOLUME
+120                  self._draw_slider(screen, WIDTH // 2, y + 30, value, is_selected)
+3.3.3 Пояснення методу
+Суть методу Replace Array with Object: масив, елементи якого мають різне значення, замінюють об’єктом, у якому кожному елементу відповідає окреме поле з назвою [1, 8]. Застосування методу складається з таких кроків:
+– створено клас MenuItem з полями label (підпис) і action (дія) в окремому модулі game/scenes/menu_item.py, оскільки його використовують дві сцени;
+– клас оголошено за допомогою декоратора @dataclass(frozen=True) [9, 10]: декоратор автоматично створює конструктор, методи __repr__ і __eq__, а параметр frozen=True робить об’єкт незмінним так само, як був незмінним кортеж;
+– створення кортежів у списках menu_items замінено створенням об’єктів MenuItem;
+– розпакування кортежів замінено зверненням до полів: self.menu_items[...].action, item.label, item.action;
+– після заміни всіх звернень перевірено, що меню відображається й працює так само, як до рефакторингу.
+3.3.4 Код після рефакторингу
+Файл game/scenes/menu_item.py (новий):
+1  from dataclasses import dataclass
+2  
+3  
+4  @dataclass(frozen=True)
+5  class MenuItem:
+6      """Пункт меню: підпис на екрані та дія, яку він запускає."""
+7      label: str
+8      action: str
+Файл game/scenes/lobby.py:
+ 6  from game.scenes.menu_item import MenuItem
+    ...
+15          self.menu_items = [
+16              MenuItem("START GAME", "game"),
+17              MenuItem("SKINS SHOP", "shop"),
+18              MenuItem("SETTINGS", "settings"),
+19          ]
+    ...
+63                  action = self.menu_items[self.selected_index].action
+    ...
+88          for i, item in enumerate(self.menu_items):
+89              is_selected = i == self.selected_index
+90              color = (255, 215, 120) if is_selected else (220, 220, 220)
+91              text = self.text_font.render(item.label, True, color)
+Файл game/scenes/settings_scene.py:
+  4  from game.scenes.menu_item import MenuItem
+     ...
+ 12          self.menu_items = [
+ 13              MenuItem("MUSIC VOLUME", "music_volume"),
+ 14              MenuItem("SFX VOLUME", "sfx_volume"),
+ 15              MenuItem("BACK", "back"),
+ 16          ]
+     ...
+ 75                  action = self.menu_items[self.selected_index].action
+     ...
+ 85          action = self.menu_items[self.selected_index].action
+     ...
+112          for i, item in enumerate(self.menu_items):
+113              y = base_y + i * 90
+114              is_selected = i == self.selected_index
+115              color = (255, 215, 120) if is_selected else (220, 220, 220)
+116              text = self.text_font.render(item.label, True, color)
+117              screen.blit(text, text.get_rect(center=(WIDTH // 2, y)))
+118  
+119              if item.action in ("music_volume", "sfx_volume"):
+120                  value = game.settings.MUSIC_VOLUME if item.action == "music_volume" else game.settings.SFX_VOLUME
+121                  self._draw_slider(screen, WIDTH // 2, y + 30, value, is_selected)
+3.3.5 Переваги отриманого коду
+Застосування методу Replace Array with Object дало такі переваги:
+– код став самодокументованим: item.label і item.action прямо називають, що зберігається в пункті меню, без звернення до місця створення списку;
+– помилку в назві поля середовище розробки й статичні аналізатори виявляють одразу, а IDE підказує доступні поля під час введення;
+– додавання нового поля потребує зміни лише класу MenuItem і тих місць, які це поле використовують;
+– об’єкти залишилися незмінними, тож поведінка меню не змінилася, а під час налагодження вони відображаються зрозуміло, наприклад MenuItem(label='START GAME', action='game');
+– з’явився окремий тип даних, у який надалі можна перенести поведінку пункту меню (наприклад, перевірку доступності пункту).
+3.4 Метод Replace Parameter with Method (заміна параметра викликом методу)
+3.4.1 Опис проблеми
+Функція draw_level(screen, active_exit=False) з модуля level малює карту рівня, а колір порталу залежить від прапорця active_exit: зелений – портал відкритий, помаранчевий – закритий. Значення прапорця обчислює ігрова сцена в методі GameScene.draw: вона рахує монети, що залишилися на карті, і передає результат порівняння з нулем. Проте правило «портал відкривається, коли на рівні не залишилося монет» стосується рівня, а дані для його перевірки – карта LEVEL_MAP – належать самому модулю level.
+Збереження такого коду спричиняє такі проблеми:
+– кожен код, що викликає draw_level, має знати правило відкриття порталу й повторити обчислення;
+– значення за замовчуванням active_exit=False створює ризик помилки: виклик draw_level(screen) без аргументу завжди малює закритий портал, навіть якщо монет на рівні вже немає;
+– сигнатура функції довша, ніж потрібно, а логіка рівня розподілена між модулем level і сценою.
+Метод Replace Parameter with Method призначений для випадку, коли код, що викликає функцію, обчислює значення й передає його як параметр, хоча функція, яка його отримує, може обчислити це значення сама [1, 11]. У другому виданні книги Фаулера цей метод має назву Replace Parameter with Query [12, 13].
+3.4.2 Код до рефакторингу
+Файл game/scenes/game_scene.py, метод draw:
+305      def draw(self, screen):
+306          screen.fill((95, 95, 125))
+307  
+308          coins_current = sum(row.count("C") for row in level_module.LEVEL_MAP)
+309          coins_collected = self.total_coins - coins_current
+310          exit_is_open = (coins_current == 0)
+311  
+312          draw_level(screen, active_exit=exit_is_open)
+Файл game/level.py, функція draw_level:
+ 67  def draw_level(screen, active_exit=False):
+ 68      ts = game.settings.TILE_SIZE
+ 69      offset_x, offset_y = get_offsets(screen)
+     ...
+125              if tile == "E":
+126                  border = max(2, ts // 8)
+127                  color = (100, 255, 100) if active_exit else (255, 140, 0)
+128                  pygame.draw.rect(screen, color, (x + border, y + border, ts - border*2, ts - border*2), border_radius=border)
+3.4.3 Пояснення методу
+Суть методу Replace Parameter with Method: якщо функція може сама отримати значення параметра, викликавши інший метод або функцію, параметр видаляють, а значення обчислюють усередині функції [1, 11]. Модуль level у проєкті містить функції, а не клас, тому замість методу використано функцію модуля, проте принцип рефакторингу від цього не змінюється. Метод застосовано такими кроками:
+– обчислення винесено в нову функцію is_exit_open() модуля level, яка повертає True, якщо жоден рядок карти не містить монети «C»; ця умова рівносильна умові coins_current == 0 із GameScene;
+– у функції draw_level значення обчислюється викликом is_exit_open() один раз на початку, а не для кожної клітинки карти;
+– параметр active_exit видалено із сигнатури функції draw_level;
+– виклик у GameScene.draw спрощено до draw_level(screen), а зайву змінну exit_is_open видалено; змінну coins_current залишено, оскільки вона потрібна для лічильника монет на екрані;
+– після змін перевірено, що портал має правильний колір як за наявності монет, так і після збирання всіх монет.
+3.4.4 Код після рефакторингу
+Файл game/level.py:
+ 56  def is_exit_open():
+ 57      """Портал відкривається, коли на рівні не залишилося монет."""
+ 58      return not any("C" in row for row in LEVEL_MAP)
+     ...
+ 71  def draw_level(screen):
+ 72      ts = game.settings.TILE_SIZE
+ 73      offset_x, offset_y = get_offsets(screen)
+ 74      exit_open = is_exit_open()
+     ...
+130              if tile == "E":
+131                  border = max(2, ts // 8)
+132                  color = (100, 255, 100) if exit_open else (255, 140, 0)
+133                  pygame.draw.rect(screen, color, (x + border, y + border, ts - border*2, ts - border*2), border_radius=border)
+Файл game/scenes/game_scene.py, метод draw:
+306      def draw(self, screen):
+307          screen.fill((95, 95, 125))
+308  
+309          coins_current = sum(row.count("C") for row in level_module.LEVEL_MAP)
+310          coins_collected = self.total_coins - coins_current
+311  
+312          draw_level(screen)
+3.4.5 Переваги отриманого коду
+Застосування методу Replace Parameter with Method дало такі переваги:
+– правило відкриття порталу визначено в одному місці – поруч із даними карти, яких воно стосується;
+– функцію draw_level неможливо викликати з неправильним значенням прапорця, тож помилку із закритим порталом без монет на рівні виключено;
+– інтерфейс функції спростився: що менше аргументів має функція, то легше її зрозуміти й використати [6];
+– ігрова сцена більше не обчислює внутрішній стан рівня, тобто зменшилася зв’язність між сценою та модулем level;
+– функцію is_exit_open() можна використати повторно: аналогічну перевірку зараз дублюють метод GameScene.update і клас Player, тому наступним кроком рефакторингу може бути заміна цих перевірок її викликом.
+3.5 Перевірка збереження поведінки
+За визначенням рефакторинг не змінює поведінку програми, а безпечно виконувати його можна лише тоді, коли є тести, які це підтверджують [1]. Автоматичних тестів у грі не було, тому перед рефакторингом створено характеризаційну перевірку – скрипт verify_frames.py (додаток В.4). Скрипт запускає гру без вікна й звуку (драйвери SDL у режимі dummy) з фіксованим початковим значенням генератора випадкових чисел, відмальовує ключові кадри всіх сцен і друкує контрольну суму SHA-1 кожного кадру, а також сцени, на які ведуть переходи з меню.
+Скрипт запущено для версій до і після рефакторингу, результати збіглися повністю: усі 16 кадрів однакові попіксельно, а переходи між сценами й значення гучності не змінилися (таблиця 3.3). Додатково гру запущено вручну й перевірено роботу меню, магазину та ігрового процесу.
+Таблиця 3.3 — Результати перевірки збереження поведінки
+Сцена | Що перевіряється | Кадрів | Результат
+Лобі | Плашка з 0, 7 і 123 кристалами; виділення кожного пункту меню; переходи за Enter на сцени game, shop і settings | 7 | збігаються
+Магазин | Плашка й ціни скінів зі значками кристалів при 0, 7 і 123 кристалах | 3 | збігаються
+Налаштування | Початковий стан; зміна гучності музики й ефектів; повернення в лобі через пункт BACK | 2 | збігаються
+Гра | Очікування старту, початок рівня, відкритий портал після збирання всіх монет, пауза | 4 | збігаються
+3.6 Вплив на архітектуру та інструменти рефакторингу
+До рефакторингу сцени були незалежними класами, які мали однаковий набір методів лише за домовленістю, а базовий клас BaseScene не використовувався. Після рефакторингу ієрархія сцен стала явною (рисунок 3.1): BaseScene задає спільний інтерфейс і містить спільну поведінку, а підкласи відповідають лише за власний вміст. З’явився окремий тип даних MenuItem, а правило відкриття порталу інкапсульовано в модулі level, якому належать дані карти. Головний цикл у main.py не змінився, оскільки зовнішній інтерфейс сцен залишився тим самим.
+Методи рефакторингу можна виконувати автоматично за допомогою середовищ розробки. У PyCharm для Python доступні такі рефакторинги [14]: Pull Members Up переносить вибрані методи в базовий клас і попереджає про конфлікти [15], Change Signature видаляє або додає параметр функції з оновленням усіх викликів [16], а також Extract Method, Rename та Introduce Variable. Visual Studio Code з розширенням Python пропонує Rename Symbol, Extract Method і Extract Variable [17]. Аналогічні інструменти є в Visual Studio і JetBrains Rider для C#, в IntelliJ IDEA та Eclipse для Java.
+Python має динамічну типізацію, тому автоматичні рефакторинги в ньому менш надійні, ніж у мовах зі статичною типізацією: середовище не завжди може знайти всі місця використання методу чи атрибута. Через це після кожного кроку рефакторингу потрібно запускати перевірки, а зміни переглядати за допомогою git diff перед фіксацією в репозиторії.
+4 ВИСНОВКИ
+У ході виконання практичного завдання:
+– було розглянуто поняття рефакторингу та три методи з книги Мартіна Фаулера: Pull Up Method, Replace Array with Object і Replace Parameter with Method;
+– у власному проєкті – грі Tomb of the Mask мовою Python – виявлено запахи коду: дублювання методу в трьох сценах, зберігання пунктів меню в кортежах і передавання у функцію параметра, який вона може обчислити сама;
+– методом Pull Up Method метод відмальовування лічильника кристалів перенесено в базовий клас сцен, а відмінності між копіями перетворено на явні параметри;
+– методом Replace Array with Object кортежі пунктів меню замінено незмінними об’єктами класу MenuItem з іменованими полями;
+– методом Replace Parameter with Method правило відкриття порталу перенесено в модуль рівня, а параметр active_exit видалено з функції draw_level;
+– збереження поведінки гри підтверджено попіксельним порівнянням ключових кадрів усіх сцен до і після рефакторингу;
+– отримано навички аналізу коду на наявність запахів, вибору методу рефакторингу для конкретної проблеми та його покрокового застосування з перевіркою поведінки програми.
+Рефакторинг доцільно виконувати регулярно, невеликими кроками й лише за наявності перевірок, які підтверджують незмінність поведінки програми: перед додаванням нової функціональності, під час виправлення помилок і під час рецензування коду.
+5 ВИКОРИСТАНІ ДЖЕРЕЛА
+1. Fowler M. Refactoring: Improving the Design of Existing Code. Reading : Addison-Wesley, 1999. 464 p.
+2. Pygame Front Page — pygame documentation. URL: https://www.pygame.org/docs/ (дата звернення: 16.11.2026).
+3. Catalog of Refactorings. Martin Fowler. URL: https://refactoring.com/catalog/ (дата звернення: 16.11.2026).
+4. Duplicate Code. Refactoring.Guru. URL: https://refactoring.guru/smells/duplicate-code (дата звернення: 16.11.2026).
+5. Pull Up Method. Refactoring.Guru. URL: https://refactoring.guru/pull-up-method (дата звернення: 16.11.2026).
+6. Martin R. C. Clean Code: A Handbook of Agile Software Craftsmanship. Upper Saddle River : Prentice Hall, 2008. 464 p.
+7. Primitive Obsession. Refactoring.Guru. URL: https://refactoring.guru/smells/primitive-obsession (дата звернення: 16.11.2026).
+8. Replace Array with Object. Refactoring.Guru. URL: https://refactoring.guru/replace-array-with-object (дата звернення: 16.11.2026).
+9. dataclasses — Data Classes. Python 3 documentation. URL: https://docs.python.org/3/library/dataclasses.html (дата звернення: 16.11.2026).
+10. PEP 557 – Data Classes. Python Software Foundation. URL: https://peps.python.org/pep-0557/ (дата звернення: 16.11.2026).
+11. Replace Parameter with Method Call. Refactoring.Guru. URL: https://refactoring.guru/replace-parameter-with-method-call (дата звернення: 16.11.2026).
+12. Fowler M. Refactoring: Improving the Design of Existing Code. 2nd ed. Boston : Addison-Wesley, 2018. 448 p.
+13. Replace Parameter with Query. Catalog of Refactorings. Martin Fowler. URL: https://refactoring.com/catalog/replaceParameterWithQuery.html (дата звернення: 16.11.2026).
+14. Refactor code. PyCharm Documentation. JetBrains. URL: https://www.jetbrains.com/help/pycharm/refactoring-source-code.html (дата звернення: 16.11.2026).
+15. Pull members up, push members down. PyCharm Documentation. JetBrains. URL: https://www.jetbrains.com/help/pycharm/pull-members-up.html (дата звернення: 16.11.2026).
+16. Change signature. PyCharm Documentation. JetBrains. URL: https://www.jetbrains.com/help/pycharm/change-signature.html (дата звернення: 16.11.2026).
+17. Refactoring. Visual Studio Code Documentation. Microsoft. URL: https://code.visualstudio.com/docs/editing/refactoring (дата звернення: 16.11.2026).
+ДОДАТОК А
+Відеозапис
+Відеозапис доповіді: https://youtu.be/pyKNXKK7XoY
+Хронологічний опис відеозапису:
+00:00 — Вступ: представлення, тема та зміст доповіді (слайди 1–2).
+00:50 — Поняття рефакторингу, проєкт Tomb of the Mask і обрані методи рефакторингу (слайд 3).
+01:36 — Pull Up Method: проблема, код до і після, переваги (слайди 4–5).
+03:17 — Replace Array with Object: проблема, код до і після, переваги (слайди 6–7).
+04:57 — Replace Parameter with Method: проблема, код до і після, переваги (слайди 8–9).
+06:19 — Перевірка збереження поведінки та інструменти рефакторингу (слайд 10).
+07:25 — Висновки та список використаних джерел (слайди 11–12).
+ДОДАТОК Б
+Слайди презентації
+
+Рисунок Б.1 — Титульний слайд презентації
+
+Рисунок Б.2 — Зміст презентації
+
+Рисунок Б.3 — Поняття рефакторингу, проєкт і обрані методи
+
+Рисунок Б.4 — Pull Up Method: проблема та код до рефакторингу
+
+Рисунок Б.5 — Pull Up Method: код після рефакторингу та переваги
+
+Рисунок Б.6 — Replace Array with Object: проблема та код до рефакторингу
+
+Рисунок Б.7 — Replace Array with Object: код після рефакторингу та переваги
+
+Рисунок Б.8 — Replace Parameter with Method: проблема та код до рефакторингу
+
+Рисунок Б.9 — Replace Parameter with Method: код після рефакторингу та переваги
+
+Рисунок Б.10 — Перевірка збереження поведінки та інструменти рефакторингу
+
+Рисунок Б.11 — Висновки
+
+Рисунок Б.12 — Список використаних джерел
+ДОДАТОК В
+Програмний код
+В.1 Приклад оформлення програмного коду (базовий клас сцен після Pull Up Method)
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/after/game/scenes/base_scene.py
+ 1  import pygame
+ 2  import game.settings
+ 3  
+ 4  
+ 5  class BaseScene:
+ 6      def __init__(self):
+ 7          self.next_scene = None
+ 8  
+ 9      def handle_event(self, event):
+10          pass
+11  
+12      def update(self, dt):
+13          pass
+14  
+15      def draw(self, screen):
+16          pass
+17  
+18      def draw_crystal_ui(self, screen, font, right=20, top=20, outline=2):
+19          """Плашка з кількістю кристалів у правому верхньому куті."""
+20          amount = game.settings.TOTAL_CRYSTALS
+21          text_surf = font.render(str(amount), True, (255, 255, 255))
+22  
+23          box_width = text_surf.get_width() + 50
+24          box_height = 36
+25          x = screen.get_width() - box_width - right
+26          y = top
+27  
+28          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+29          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+30  
+31          self.draw_crystal_icon(screen, x + 20, y + box_height // 2, 8, (0, 255, 255), outline)
+32          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+33  
+34      def draw_crystal_icon(self, screen, cx, cy, r, color, outline=2):
+35          """Ромб-кристал із білим контуром."""
+36          points = [
+37              (cx, cy - r - 2),
+38              (cx + r, cy),
+39              (cx, cy + r + 2),
+40              (cx - r, cy),
+41          ]
+42          pygame.draw.polygon(screen, color, points)
+43          pygame.draw.polygon(screen, (255, 255, 255), points, outline)
+В.2 Приклад програмного коду до рефакторингу (сцена лобі)
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/before/game/scenes/lobby.py
+  1  import pygame
+  2  import game.settings
+  3  from game.settings import WIDTH, HEIGHT
+  4  import os
+  5  
+  6  class LobbyScene:
+  7      def __init__(self):
+  8          self.next_scene = None
+  9          self.exit_game = False 
+ 10          self.title_font = pygame.font.SysFont("arial", 48, bold=True)
+ 11          self.text_font = pygame.font.SysFont("arial", 28)
+ 12          self.ui_font = pygame.font.SysFont("arial", 24)
+ 13          self.menu_items = [
+ 14              ("START GAME", "game"),
+ 15              ("SKINS SHOP", "shop"),
+ 16              ("SETTINGS", "settings"),
+ 17          ]
+ 18          self.selected_index = 0
+ 19          self.music_started = False
+ 20          self.click = None
+ 21          self.music_path = os.path.join(
+ 22              game.settings.SOUNDS_PATH, "lobby.mp3",
+ 23          )
+ 24          self.click_path = os.path.join(
+ 25              game.settings.SOUNDS_PATH, "klick.mp3"
+ 26          )
+ 27          try:
+ 28              if os.path.exists(self.click_path):
+ 29                  self.click = pygame.mixer.Sound(self.click_path)
+ 30                  self.click.set_volume(game.settings.SFX_VOLUME)
+ 31          except pygame.error:
+ 32              self.click = None
+ 33          self._start_music()
+ 34  
+ 35      def handle_event(self, event):
+ 36          if event.type == pygame.KEYDOWN:
+ 37              if event.key == pygame.K_ESCAPE:
+ 38                  self.exit_game = True
+ 39                  try:
+ 40                      if self.click:
+ 41                          self.click.play()
+ 42                  except pygame.error:
+ 43                      pass
+ 44                  return
+ 45              
+ 46              if event.key == pygame.K_UP:
+ 47                  self.selected_index = (self.selected_index - 1) % len(self.menu_items)
+ 48                  try:
+ 49                      if self.click:
+ 50                          self.click.play()
+ 51                  except pygame.error:
+ 52                      pass
+ 53              elif event.key == pygame.K_DOWN:
+ 54                  self.selected_index = (self.selected_index + 1) % len(self.menu_items)
+ 55                  try:
+ 56                      if self.click:
+ 57                          self.click.play()
+ 58                  except pygame.error:
+ 59                      pass
+ 60              elif event.key == pygame.K_RETURN:
+ 61                  _, action = self.menu_items[self.selected_index]
+ 62                  if action == "game":
+ 63                      self._stop_music()
+ 64                  try:
+ 65                      if self.click:
+ 66                          self.click.play()
+ 67                  except pygame.error:
+ 68                      pass
+ 69                  self.next_scene = action
+ 70  
+ 71      def update(self, dt):
+ 72          pass
+ 73  
+ 74      def draw(self, screen):
+ 75          screen.fill((20, 20, 30))
+ 76  
+ 77          title = self.title_font.render("TOMB OF THE MASK", True, (255, 215, 120))
+ 78          title_shadow = self.title_font.render("TOMB OF THE MASK", True, (100, 50, 0))
+ 79          screen.blit(title_shadow, title_shadow.get_rect(center=(WIDTH // 2 + 3, HEIGHT // 2 - 37)))
+ 80          screen.blit(title, title.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 40)))
+ 81  
+ 82          hint = self.text_font.render("ARROWS TO SELECT, ENTER TO START", True, (180, 180, 190))
+ 83          screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 20)))
+ 84  
+ 85          base_y = HEIGHT // 2 + 70
+ 86          for i, (label, _) in enumerate(self.menu_items):
+ 87              is_selected = i == self.selected_index
+ 88              color = (255, 215, 120) if is_selected else (220, 220, 220)
+ 89              text = self.text_font.render(label, True, color)
+ 90              x = WIDTH // 2
+ 91              y = base_y + i * 40
+ 92              screen.blit(text, text.get_rect(center=(x, y)))
+ 93              if is_selected:
+ 94                  marker = self.text_font.render(">", True, (255, 215, 120))
+ 95                  screen.blit(marker, marker.get_rect(center=(x - 120, y)))
+ 96  
+ 97          exit_hint = self.ui_font.render("PRESS ESC TO EXIT", True, (200, 200, 200))
+ 98          screen.blit(exit_hint, exit_hint.get_rect(center=(WIDTH // 2, HEIGHT - 20)))
+ 99          
+100          self.draw_crystal_ui(screen)
+101  
+102      def draw_crystal_ui(self, screen):
+103          amount = game.settings.TOTAL_CRYSTALS
+104          text_surf = self.ui_font.render(str(amount), True, (255, 255, 255))
+105          
+106          box_width = text_surf.get_width() + 50
+107          box_height = 36
+108          x = WIDTH - box_width - 20
+109          y = 20
+110  
+111          pygame.draw.rect(screen, (30, 30, 40), (x, y, box_width, box_height), border_radius=18)
+112          pygame.draw.rect(screen, (60, 60, 70), (x, y, box_width, box_height), width=2, border_radius=18)
+113  
+114          icon_cx = x + 20
+115          icon_cy = y + box_height // 2
+116          r = 8
+117          points = [
+118              (icon_cx, icon_cy - r - 2),
+119              (icon_cx + r, icon_cy),
+120              (icon_cx, icon_cy + r + 2),
+121              (icon_cx - r, icon_cy)
+122          ]
+123          pygame.draw.polygon(screen, (0, 255, 255), points)
+124          pygame.draw.polygon(screen, (255, 255, 255), points, 2)
+125  
+126          screen.blit(text_surf, (x + 40, y + (box_height - text_surf.get_height()) // 2))
+127  
+128      def _start_music(self):
+129          if self.music_started:
+130              return
+131          try:
+132              if pygame.mixer.music.get_busy():
+133                  return
+134          except pygame.error:
+135              pass
+136          if not os.path.exists(self.music_path):
+137              return
+138          try:
+139              pygame.mixer.music.load(self.music_path)
+140              pygame.mixer.music.set_volume(game.settings.MUSIC_VOLUME)
+141              pygame.mixer.music.play(-1)
+142              self.music_started = True
+143          except pygame.error:
+144              pass
+145      def _stop_music(self):
+146          try:
+147              if pygame.mixer.music.get_busy():
+148                  pygame.mixer.music.stop()
+149          except pygame.error:
+150              pass
+151          self.music_started = False
+В.3 Приклад програмного коду після рефакторингу (сцена лобі)
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/after/game/scenes/lobby.py
+  1  import pygame
+  2  import game.settings
+  3  from game.settings import WIDTH, HEIGHT
+  4  import os
+  5  from game.scenes.base_scene import BaseScene
+  6  from game.scenes.menu_item import MenuItem
+  7  
+  8  class LobbyScene(BaseScene):
+  9      def __init__(self):
+ 10          super().__init__()
+ 11          self.exit_game = False 
+ 12          self.title_font = pygame.font.SysFont("arial", 48, bold=True)
+ 13          self.text_font = pygame.font.SysFont("arial", 28)
+ 14          self.ui_font = pygame.font.SysFont("arial", 24)
+ 15          self.menu_items = [
+ 16              MenuItem("START GAME", "game"),
+ 17              MenuItem("SKINS SHOP", "shop"),
+ 18              MenuItem("SETTINGS", "settings"),
+ 19          ]
+ 20          self.selected_index = 0
+ 21          self.music_started = False
+ 22          self.click = None
+ 23          self.music_path = os.path.join(
+ 24              game.settings.SOUNDS_PATH, "lobby.mp3",
+ 25          )
+ 26          self.click_path = os.path.join(
+ 27              game.settings.SOUNDS_PATH, "klick.mp3"
+ 28          )
+ 29          try:
+ 30              if os.path.exists(self.click_path):
+ 31                  self.click = pygame.mixer.Sound(self.click_path)
+ 32                  self.click.set_volume(game.settings.SFX_VOLUME)
+ 33          except pygame.error:
+ 34              self.click = None
+ 35          self._start_music()
+ 36  
+ 37      def handle_event(self, event):
+ 38          if event.type == pygame.KEYDOWN:
+ 39              if event.key == pygame.K_ESCAPE:
+ 40                  self.exit_game = True
+ 41                  try:
+ 42                      if self.click:
+ 43                          self.click.play()
+ 44                  except pygame.error:
+ 45                      pass
+ 46                  return
+ 47              
+ 48              if event.key == pygame.K_UP:
+ 49                  self.selected_index = (self.selected_index - 1) % len(self.menu_items)
+ 50                  try:
+ 51                      if self.click:
+ 52                          self.click.play()
+ 53                  except pygame.error:
+ 54                      pass
+ 55              elif event.key == pygame.K_DOWN:
+ 56                  self.selected_index = (self.selected_index + 1) % len(self.menu_items)
+ 57                  try:
+ 58                      if self.click:
+ 59                          self.click.play()
+ 60                  except pygame.error:
+ 61                      pass
+ 62              elif event.key == pygame.K_RETURN:
+ 63                  action = self.menu_items[self.selected_index].action
+ 64                  if action == "game":
+ 65                      self._stop_music()
+ 66                  try:
+ 67                      if self.click:
+ 68                          self.click.play()
+ 69                  except pygame.error:
+ 70                      pass
+ 71                  self.next_scene = action
+ 72  
+ 73      def update(self, dt):
+ 74          pass
+ 75  
+ 76      def draw(self, screen):
+ 77          screen.fill((20, 20, 30))
+ 78  
+ 79          title = self.title_font.render("TOMB OF THE MASK", True, (255, 215, 120))
+ 80          title_shadow = self.title_font.render("TOMB OF THE MASK", True, (100, 50, 0))
+ 81          screen.blit(title_shadow, title_shadow.get_rect(center=(WIDTH // 2 + 3, HEIGHT // 2 - 37)))
+ 82          screen.blit(title, title.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 40)))
+ 83  
+ 84          hint = self.text_font.render("ARROWS TO SELECT, ENTER TO START", True, (180, 180, 190))
+ 85          screen.blit(hint, hint.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 20)))
+ 86  
+ 87          base_y = HEIGHT // 2 + 70
+ 88          for i, item in enumerate(self.menu_items):
+ 89              is_selected = i == self.selected_index
+ 90              color = (255, 215, 120) if is_selected else (220, 220, 220)
+ 91              text = self.text_font.render(item.label, True, color)
+ 92              x = WIDTH // 2
+ 93              y = base_y + i * 40
+ 94              screen.blit(text, text.get_rect(center=(x, y)))
+ 95              if is_selected:
+ 96                  marker = self.text_font.render(">", True, (255, 215, 120))
+ 97                  screen.blit(marker, marker.get_rect(center=(x - 120, y)))
+ 98  
+ 99          exit_hint = self.ui_font.render("PRESS ESC TO EXIT", True, (200, 200, 200))
+100          screen.blit(exit_hint, exit_hint.get_rect(center=(WIDTH // 2, HEIGHT - 20)))
+101          
+102          self.draw_crystal_ui(screen, self.ui_font)
+103  
+104      def _start_music(self):
+105          if self.music_started:
+106              return
+107          try:
+108              if pygame.mixer.music.get_busy():
+109                  return
+110          except pygame.error:
+111              pass
+112          if not os.path.exists(self.music_path):
+113              return
+114          try:
+115              pygame.mixer.music.load(self.music_path)
+116              pygame.mixer.music.set_volume(game.settings.MUSIC_VOLUME)
+117              pygame.mixer.music.play(-1)
+118              self.music_started = True
+119          except pygame.error:
+120              pass
+121      def _stop_music(self):
+122          try:
+123              if pygame.mixer.music.get_busy():
+124                  pygame.mixer.music.stop()
+125          except pygame.error:
+126              pass
+127          self.music_started = False
+В.4 Інші розглянуті фрагменти програмного коду
+Клас пункту меню MenuItem після Replace Array with Object:
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/after/game/scenes/menu_item.py
+1  from dataclasses import dataclass
+2  
+3  
+4  @dataclass(frozen=True)
+5  class MenuItem:
+6      """Пункт меню: підпис на екрані та дія, яку він запускає."""
+7      label: str
+8      action: str
+Модуль рівня після Replace Parameter with Method:
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/after/game/level.py
+  1  import pygame
+  2  import game.settings
+  3  from game.level_generator import generate_level
+  4  
+  5  ROWS = 15
+  6  COLS = 9
+  7  LEVEL_MAP, SPAWN_ROW, SPAWN_COL = generate_level(ROWS, COLS)
+  8  
+  9  def is_wall(row, col):
+ 10      if row < 0 or col < 0: return True
+ 11      if row >= len(LEVEL_MAP) or col >= len(LEVEL_MAP[0]): return True
+ 12      return LEVEL_MAP[row][col] == "1"
+ 13  
+ 14  def has_coin(row, col):
+ 15      if not (0 <= row < len(LEVEL_MAP) and 0 <= col < len(LEVEL_MAP[0])): return False
+ 16      return LEVEL_MAP[row][col] == "C"
+ 17  
+ 18  def has_crystal(row, col):
+ 19      if not (0 <= row < len(LEVEL_MAP) and 0 <= col < len(LEVEL_MAP[0])): return False
+ 20      return LEVEL_MAP[row][col] == "K"
+ 21  
+ 22  def has_life(row, col):
+ 23      if not (0 <= row < len(LEVEL_MAP) and 0 <= col < len(LEVEL_MAP[0])): return False
+ 24      return LEVEL_MAP[row][col] == "L"
+ 25  
+ 26  def has_spike(row, col):
+ 27      if not (0 <= row < len(LEVEL_MAP) and 0 <= col < len(LEVEL_MAP[0])): return False
+ 28      return LEVEL_MAP[row][col] == "S"
+ 29  
+ 30  def collect_coin(row, col):
+ 31      global LEVEL_MAP
+ 32      if has_coin(row, col):
+ 33          row_list = list(LEVEL_MAP[row])
+ 34          row_list[col] = "0"
+ 35          LEVEL_MAP[row] = "".join(row_list)
+ 36  
+ 37  def collect_crystal(row, col):
+ 38      global LEVEL_MAP
+ 39      if has_crystal(row, col):
+ 40          row_list = list(LEVEL_MAP[row])
+ 41          row_list[col] = "0"
+ 42          LEVEL_MAP[row] = "".join(row_list)
+ 43          game.settings.TOTAL_CRYSTALS += 1
+ 44  
+ 45  def collect_life(row, col):
+ 46      global LEVEL_MAP
+ 47      if has_life(row, col):
+ 48          row_list = list(LEVEL_MAP[row])
+ 49          row_list[col] = "0"
+ 50          LEVEL_MAP[row] = "".join(row_list)
+ 51  
+ 52  def is_exit(row, col):
+ 53      if not (0 <= row < len(LEVEL_MAP) and 0 <= col < len(LEVEL_MAP[0])): return False
+ 54      return LEVEL_MAP[row][col] == "E"
+ 55  
+ 56  def is_exit_open():
+ 57      """Портал відкривається, коли на рівні не залишилося монет."""
+ 58      return not any("C" in row for row in LEVEL_MAP)
+ 59  
+ 60  def get_offsets(screen):
+ 61      ts = game.settings.TILE_SIZE
+ 62      rows = len(LEVEL_MAP)
+ 63      cols = len(LEVEL_MAP[0])
+ 64      map_width = cols * ts
+ 65      map_height = rows * ts
+ 66      screen_width, screen_height = screen.get_size()
+ 67      offset_x = (screen_width - map_width) // 2
+ 68      offset_y = (screen_height - map_height) // 2
+ 69      return offset_x, offset_y
+ 70  
+ 71  def draw_level(screen):
+ 72      ts = game.settings.TILE_SIZE
+ 73      offset_x, offset_y = get_offsets(screen)
+ 74      exit_open = is_exit_open()
+ 75  
+ 76      for r, row in enumerate(LEVEL_MAP):
+ 77          for c, tile in enumerate(row):
+ 78              x = offset_x + c * ts
+ 79              y = offset_y + r * ts
+ 80  
+ 81              if tile == "1":
+ 82                  # Звичайна стіна
+ 83                  pygame.draw.rect(screen, (95, 95, 125), (x, y, ts, ts))
+ 84              
+ 85              elif tile == "S":
+ 86                  # ЛАВОВА СТІНА (Колишній шип)
+ 87                  pygame.draw.rect(screen, (40, 20, 20), (x, y, ts, ts))
+ 88                  lava_color = (255, 80, 0)
+ 89                  core_color = (255, 200, 50)
+ 90                  cx, cy = x + ts // 2, y + ts // 2
+ 91                  points = [
+ 92                      (x + 2, cy), (x + ts//4, cy - 2), 
+ 93                      (cx, cy + 2), (x + 3*ts//4, cy - 2), (x + ts - 2, cy)
+ 94                  ]
+ 95                  pygame.draw.lines(screen, lava_color, False, points, 3)
+ 96                  points_v = [
+ 97                      (cx, y + 2), (cx - 2, y + ts//4), 
+ 98                      (cx + 2, cy), (cx - 2, y + 3*ts//4), (cx, y + ts - 2)
+ 99                  ]
+100                  pygame.draw.lines(screen, lava_color, False, points_v, 3)
+101                  pygame.draw.circle(screen, core_color, (cx, cy), 3)
+102  
+103              else:
+104                  # Підлога
+105                  pygame.draw.rect(screen, (10, 10, 20), (x, y, ts, ts))
+106  
+107              if tile == "C":
+108                  pygame.draw.circle(screen, (255, 215, 0), (x + ts // 2, y + ts // 2), ts // 6)
+109              
+110              if tile == "K":
+111                  cx, cy = x + ts // 2, y + ts // 2
+112                  size = ts // 4
+113                  points = [(cx, cy - size), (cx + size, cy), (cx, cy + size), (cx - size, cy)]
+114                  pygame.draw.polygon(screen, (0, 255, 255), points)
+115                  pygame.draw.polygon(screen, (255, 255, 255), points, 1)
+116              
+117              if tile == "L":
+118                  cx, cy = x + ts // 2, y + ts // 2
+119                  color = (255, 50, 50)
+120                  r_heart = ts // 4
+121                  pygame.draw.circle(screen, color, (cx - r_heart//2, cy - r_heart//2), r_heart//2)
+122                  pygame.draw.circle(screen, color, (cx + r_heart//2, cy - r_heart//2), r_heart//2)
+123                  triangle_pts = [
+124                      (cx - r_heart, cy - r_heart//4),
+125                      (cx + r_heart, cy - r_heart//4),
+126                      (cx, cy + r_heart)
+127                  ]
+128                  pygame.draw.polygon(screen, color, triangle_pts)
+129  
+130              if tile == "E":
+131                  border = max(2, ts // 8)
+132                  color = (100, 255, 100) if exit_open else (255, 140, 0)
+133                  pygame.draw.rect(screen, color, (x + border, y + border, ts - border*2, ts - border*2), border_radius=border)
+Скрипт перевірки збереження поведінки:
+GitHub репозиторій: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/blob/main/Pract2/ark-pzpi-24-5-kulyk-yevhen-pract2/verify_frames.py
+ 1  """Перевірка того, що рефакторинг не змінив поведінку гри.
+ 2  
+ 3  Скрипт без вікна відмальовує ключові кадри всіх сцен і друкує
+ 4  SHA-1 кожного кадру та сцени, на які ведуть переходи меню.
+ 5  Запуск для обох версій і порівняння результатів:
+ 6  
+ 7      python verify_frames.py before > before.txt
+ 8      python verify_frames.py after > after.txt
+ 9      fc before.txt after.txt      (Linux/macOS: diff before.txt after.txt)
+10  """
+11  import hashlib
+12  import os
+13  import random
+14  import sys
+15  
+16  os.environ["SDL_VIDEODRIVER"] = "dummy"
+17  os.environ["SDL_AUDIODRIVER"] = "dummy"
+18  os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+19  
+20  root = os.path.abspath(sys.argv[1])
+21  sys.path.insert(0, root)
+22  os.chdir(root)
+23  random.seed(2026)
+24  
+25  import pygame
+26  
+27  pygame.init()
+28  pygame.mixer.init()
+29  screen = pygame.display.set_mode((480, 750))
+30  
+31  import game.level as level
+32  import game.settings as settings
+33  from game.scenes.game_scene import GameScene
+34  from game.scenes.lobby import LobbyScene
+35  from game.scenes.settings_scene import SettingsScene
+36  from game.scenes.shop import ShopScene
+37  
+38  
+39  def shot(name, scene):
+40      screen.fill((0, 0, 0))
+41      scene.draw(screen)
+42      digest = hashlib.sha1(pygame.image.tobytes(screen, "RGB")).hexdigest()
+43      print(name, digest[:16])
+44  
+45  
+46  def press(scene, key):
+47      scene.handle_event(pygame.event.Event(pygame.KEYDOWN, key=key))
+48  
+49  
+50  for crystals in (0, 7, 123):
+51      settings.TOTAL_CRYSTALS = crystals
+52      shot(f"lobby_crystals_{crystals}", LobbyScene())
+53      shot(f"shop_crystals_{crystals}", ShopScene())
+54  
+55  lobby = LobbyScene()
+56  for _ in range(4):
+57      shot(f"lobby_selected_{lobby.selected_index}", lobby)
+58      press(lobby, pygame.K_DOWN)
+59  
+60  for index in range(3):
+61      lobby = LobbyScene()
+62      lobby.selected_index = index
+63      press(lobby, pygame.K_RETURN)
+64      print("lobby_enter", index, "->", lobby.next_scene)
+65  
+66  menu = SettingsScene()
+67  shot("settings_start", menu)
+68  press(menu, pygame.K_RIGHT)
+69  press(menu, pygame.K_DOWN)
+70  press(menu, pygame.K_LEFT)
+71  shot("settings_adjusted", menu)
+72  print("volumes", round(settings.MUSIC_VOLUME, 4), round(settings.SFX_VOLUME, 4))
+73  press(menu, pygame.K_DOWN)
+74  press(menu, pygame.K_RETURN)
+75  print("settings_back ->", menu.next_scene)
+76  
+77  settings.TOTAL_CRYSTALS = 5
+78  random.seed(7)
+79  scene = GameScene()
+80  shot("game_waiting", scene)
+81  press(scene, pygame.K_RETURN)
+82  shot("game_started", scene)
+83  level.LEVEL_MAP = [row.replace("C", "0") for row in level.LEVEL_MAP]
+84  shot("game_exit_open", scene)
+85  press(scene, pygame.K_p)
+86  shot("game_paused", scene)
