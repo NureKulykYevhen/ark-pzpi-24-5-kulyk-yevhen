@@ -1,0 +1,1218 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+
+Кафедра програмної інженерії
+
+
+
+З В І Т
+до лабораторної роботи № 3
+з дисципліни “Аналіз та рефакторинг коду”
+на тему: “Розробка бізнес-логіки та функцій адміністрування
+серверної частини системи”
+
+
+
+
+
+Виконав:	Перевірив:
+здобувач осв. гр. ПЗПІ-24-5	асистент кафедри ПІ,
+Кулик Євген Вадимович	Дашенков Дмитро Сергійович
+
+
+
+
+
+Харків 2026
+ЗМІСТ
+ЗАГАЛЬНІ ВІДОМОСТІ | 3
+1 АРХІТЕКТУРНІ РІШЕННЯ | 4
+1.1 Архітектура | 4
+1.2 Технології та інструменти | 5
+1.3 Зміни в базі даних | 5
+2 БІЗНЕС-ЛОГІКА | 7
+2.1 Обробка вимірювань і виявлення відключень | 7
+2.2 Облік енергії та опорні тести | 8
+2.3 Прогноз автономії | 8
+2.4 Перевірка прогнозу та стан джерела | 9
+2.5 Пояснення прогнозу за допомогою LLM | 10
+3 ФУНКЦІЇ АДМІНІСТРУВАННЯ | 11
+3.1 Розподіл повноважень | 11
+3.2 Керування користувачами та журнал дій | 11
+3.3 Параметри обчислень, тарифи та довідник | 12
+3.4 Резервне копіювання та відновлення | 13
+3.5 Сертифікат і стан системи | 14
+4 ПРИКЛАДНИЙ ПРОГРАМНИЙ ІНТЕРФЕЙС | 15
+5 ПЕРЕВІРКА РОБОТИ СЕРВЕРНОЇ ЧАСТИНИ | 17
+5.1 Автоматизовані тести | 17
+5.2 Перевірка бізнес-логіки | 17
+5.3 Перевірка функцій адміністрування | 18
+ВИСНОВКИ | 20
+ДОДАТОК А Відеозапис | 21
+ДОДАТОК Б UML-діаграми діяльності | 22
+ДОДАТОК В UML-діаграми взаємодії | 24
+ДОДАТОК Г Програмний код бізнес-логіки | 26
+ДОДАТОК Д Програмний код функцій адміністрування | 33
+
+ЗАГАЛЬНІ ВІДОМОСТІ
+Мета лабораторної роботи – розробити бізнес-логіку та функції адміністрування серверної частини програмної системи ReserveWatch, призначеної для моніторингу резервних систем живлення.
+Роботу виконано на основі документа Vision & Scope з лабораторної роботи № 1, а також бази даних і REST API з лабораторної роботи № 2. До них додано обчислення енергії та прогнозу автономії, автоматичне виявлення відключень, пояснення прогнозу за допомогою великої мовної моделі (LLM) і функції для двох адміністраторів: предметних даних та системного.
+
+1 АРХІТЕКТУРНІ РІШЕННЯ
+
+1.1 Архітектура
+Застосунок залишається поділеним на маршрути, сервіси та моделі. Бізнес-логіку додано як нові сервіси, тому наявні маршрути майже не змінилися. Оновлену будову серверної частини показано на рисунку 1.1.
+[Зображення наведено у PDF-версії звіту]
+Рисунок 1.1 – Будова серверної частини
+Основні архітектурні рішення такі:
+– математичні методи винесено в окремий модуль calculations.py, який не звертається до бази даних. Його функції залежать лише від аргументів, тому їх легко перевірити на прикладах із ручним розрахунком;
+– вимірювання підсумовує СУБД одним запитом. Застосунок отримує готові суми й не завантажує в пам’ять тисячі записів;
+– фонові завдання щохвилини запускає планувальник усередині застосунку. Якщо працює кілька екземплярів застосунку, рекомендаційне блокування PostgreSQL дозволяє виконувати завдання лише одному з них;
+– до зовнішнього LLM-сервісу звертається окремий модуль llm.py. Його відмова не впливає на прогноз, бо пояснення можна скласти за шаблоном;
+– запити з мережі приймає проксі-сервер Nginx, який забезпечує захищене з’єднання HTTPS.
+
+1.2 Технології та інструменти
+Серверну частину створено мовою Python із фреймворком FastAPI, бібліотекою SQLAlchemy та СУБД PostgreSQL. Їхній вибір обґрунтовано в лабораторній роботі № 2. Додаткові засоби наведено в таблиці 1.1.
+Таблиця 1.1 – Додаткові програмні засоби
+Засіб | Призначення та причина вибору
+pg_dump, pg_restore, psql | Резервні копії та відновлення. Штатні утиліти PostgreSQL створюють узгоджену копію без зупинки системи
+Nginx | Захищене з’єднання HTTPS і заміна сертифіката без перезапуску застосунку
+cryptography | Перевірка сертифіката, його строку дії та відповідності закритому ключу
+HTTPX | Звернення до LLM-сервісу з обмеженням часу очікування
+Протокол Chat Completions | Його підтримують різні постачальники LLM, тому сервіс можна змінити в налаштуваннях без зміни коду
+
+Бібліотеки для математичних обчислень не використано: потрібні методи реалізовано самостійно, а медіану та стандартне відхилення обчислює стандартна бібліотека Python.
+
+1.3 Зміни в базі даних
+Нова міграція доповнює базу даних з лабораторної роботи № 2 трьома таблицями, після чого їх стає 20. Зміни описано в таблиці 1.2.
+Таблиця 1.2 – Зміни в структурі бази даних
+Таблиця | Зміна | Призначення
+audit_log | створено | журнал дій адміністраторів і подій безпеки
+tariffs | створено | ціна тарифу та дозволена кількість джерел
+appliance_types | створено | довідник типових приладів з їхньою потужністю
+users | додано tariff_code | тариф користувача
+forecasts | додано 9 стовпців | межі інтервалу, повнота даних, попередження, джерело пояснення, фактичний час і похибка
+calculation_settings | додано 4 параметри | точність обліку енергії та пороги для створення подій
+
+Журнал audit_log навмисно не має зовнішнього ключа до таблиці users. Завдяки цьому записи зберігаються після вилучення облікового запису та відновлення бази з копії.
+
+2 БІЗНЕС-ЛОГІКА
+
+2.1 Обробка вимірювань і виявлення відключень
+Пристрій надсилає вимірювання пакетами. Записи, накопичені без зв’язку, надходять разом, тому один пакет може містити ціле відключення. Алгоритм обробки пакета подано UML-діаграмою діяльності на рисунку Б.1 (додаток Б).
+Кожен запис містить ознаку наявності напруги в електромережі. Сервер порівнює її з останнім відомим станом і діє за такими правилами:
+– якщо мережа зникла, починаються відключення об’єкта та сеанс роботи джерела;
+– якщо мережа з’явилася, сеанс і відключення завершуються;
+– якщо на об’єкті кілька пристроїв, усі вони належать до одного відключення: рядок об’єкта блокується до кінця транзакції;
+– запізнілі записи та записи з наближеним часом зберігаються, але не змінюють журналу відключень;
+– контрольний тест, який уже триває, не перетворюється на сеанс відключення.
+Після обробки сервер оцінює залишок часу. Якщо він менший за поріг, створюється подія про малий залишок, але лише раз за сеанс. Планувальник окремо шукає пристрої, які перестали надсилати дані. Основний цикл виявлення відключень має такий вигляд:
+ 72     is_present = last_state.is_present if last_state else True
+ 73     for record in sorted(usable, key=lambda item: item.measured_at):
+ 74         if record.is_mains_present == is_present:
+ 75             continue
+ 76         is_present = record.is_mains_present
+ 77         if is_present:
+ 78             _finish_outage(db, device.source, record.measured_at)
+ 79         else:
+ 80             _start_outage(db, device.source, record.measured_at)
+Повний код модуля наведено в додатку Г.
+
+2.2 Облік енергії та опорні тести
+Енергію, яку джерело віддало за сеанс, обчислюють за формулою (2.1), а повноту даних – за формулою (2.2):
+E = Σ (Pᵢ · Δtᵢ) / 3600									(2.1)
+K = Σ Δtᵢ / T											(2.2)
+де Pᵢ – середня потужність за інтервал запису, Вт; Δtᵢ – тривалість цього інтервалу, с; T – тривалість сеансу, с; E – енергія, Вт·год; K – частка сеансу, охоплена достовірними даними.
+Прогалини в даних не заповнюються припущеннями: система лише показує повноту. Якщо вона менша за 90 %, прогноз позначається ненадійним.
+Щоб дізнатися, скільки енергії здатне віддати джерело, потрібні контрольні тести. До розрахунку потрапляють лише ті, що відповідають усім умовам:
+– тест почався з повного заряду й тривав до вимкнення джерела;
+– повнота даних не менша за 95 %;
+– середня потужність відрізняється від останнього придатного тесту не більше ніж на 15 %, а температура – не більше ніж на 5 °C.
+Якщо таких тестів щонайменше три, опорною енергією стає їхня медіана. Вона стійкіша за середнє значення до одного невдалого тесту. Невизначеність дорівнює відносному стандартному відхиленню тестів, але не може бути меншою за похибку обліку енергії. Якщо тестів замало, використовується оцінка користувача з невизначеністю 20 %, а прогноз позначається попереднім.
+
+2.3 Прогноз автономії
+Алгоритм обчислення прогнозу подано UML-діаграмою діяльності на рисунку Б.2 (додаток Б). Час роботи за сталої потужності визначає формула (2.3), а відносну невизначеність – формула (2.4):
+t = (E₀ – E) / P										(2.3)
+u = √( ((E₀·u₀)² + (E·uₑ)²) / (E₀ – E)² + uₚ² )						(2.4)
+де E₀ – опорна енергія, Вт·год; E – уже віддана енергія, Вт·год; P – потужність навантаження, Вт; t – час, год; u₀, uₑ, uₚ – відносні невизначеності опорної енергії, обліку енергії та потужності.
+Імовірний інтервал дорівнює t · (1 ± 2u). Похибки додаються квадратично, оскільки вони незалежні. Потужність сервер бере із запиту, профілю навантаження або вимірювань за останні 15 хвилин.
+Коли навантаження змінюється, ділення на середню потужність дало б хибний результат. Тому профіль перетворюється на послідовні проміжки зі сталою потужністю, а функція по черзі віднімає їхню енергію від залишку. Цілі цикли профілю відраховуються одразу, тому тривалість обчислення не залежить від часу автономії:
+121     full_cycles, remaining_wh = divmod(energy_wh, load.cycle_energy_wh)
+122     elapsed = full_cycles * load.cycle_minutes
+123     for segment in _rotate(load, offset_minutes):
+124         if segment.power_w > 0 and segment.energy_wh >= remaining_wh:
+125             return elapsed + remaining_wh / segment.power_w * MINUTES_PER_HOUR
+126         remaining_wh -= segment.energy_wh
+127         elapsed += segment.duration_minutes
+128     return elapsed
+Разом із прогнозом сервер повертає попередження: повний заряд не підтверджено, у даних є прогалини, опорну енергію вичерпано або замало тестів. Перші три означають, що прогноз ненадійний. Обмін повідомленнями між компонентами показано на UML-діаграмі взаємодії (рисунок В.1, додаток В).
+
+2.4 Перевірка прогнозу та стан джерела
+Після завершення сеансу система порівнює прогнози з фактичним часом роботи й записує відносну похибку. Це можливо лише тоді, коли джерело розрядилося повністю: якщо електропостачання відновилося раніше, фактична автономія залишається невідомою.
+Стан джерела оцінюється за зміною відданої енергії від першого до останнього сумірного тесту. Разом зі зміною вказується її інтервал, щоб похибку вимірювання не було прийнято за зношення. Якщо новий тест віддав щонайменше на 20 % менше енергії, ніж попередні, створюється подія для власника.
+
+2.5 Пояснення прогнозу за допомогою LLM
+Числа обчислює сервер, а LLM лише формулює пояснення. Сервер готує перелік фактів, кожен з яких має посилання на запис системи: прогноз, сеанс, профіль, джерело або калібрування. Імена, адреси та назви, які ввів користувач, до сервісу не передаються.
+Модель може помилитися або вигадати число, тому її відповідь перевіряється. Усі числа мають міститися серед фактів, а всі посилання – бути присутніми й правильними:
+162 def is_grounded(answer: str, facts: list[Fact]) -> bool:
+163     """Звіряє числа й посилання у відповіді з вихідними фактами."""
+164     known_numbers = {
+165         number.replace(",", ".") for fact in facts for number in NUMBER_PATTERN.findall(fact.text)
+166     }
+167     answer_text = REFERENCE_PATTERN.sub("", answer)
+168     numbers = {number.replace(",", ".") for number in NUMBER_PATTERN.findall(answer_text)}
+169     references = set(REFERENCE_PATTERN.findall(answer))
+170     return numbers <= known_numbers and references == {fact.reference for fact in facts}
+Якщо перевірку не пройдено або сервіс недоступний, користувач отримує пояснення за шаблоном із тих самих фактів. Поле explanation_source показує, звідки взято текст. Перевірка не оцінює зміст речень, тому до пояснення завжди додається застереження, що прогноз є оцінкою.
+
+3 ФУНКЦІЇ АДМІНІСТРУВАННЯ
+
+3.1 Розподіл повноважень
+Адміністрування поділено між двома ролями відповідно до документа Vision & Scope. Їхні повноваження наведено в таблиці 3.1.
+Таблиця 3.1 – Повноваження адміністраторів
+Роль | Функції
+Адміністратор предметних даних (data_admin) | параметри обчислень, тарифи, довідник типових приладів, його експорт та імпорт
+Системний адміністратор (system_admin) | користувачі та ролі, журнал дій, стан системи, резервні копії, сертифікат
+
+Кожен адміністратор має доступ лише до своїх функцій, тому помилка або викрадений маркер одного з них не відкриває решти. Роль перевіряється одразу для всієї групи маршрутів. Отже, новий маршрут не можна випадково залишити відкритим:
+ 44 data_router = APIRouter(
+ 45     prefix="/admin",
+ 46     tags=["Адміністрування даних"],
+ 47     dependencies=[Depends(require_role(SystemRole.DATA_ADMIN))],
+ 48 )
+ 49 system_router = APIRouter(
+ 50     prefix="/admin",
+ 51     tags=["Адміністрування системи"],
+ 52     dependencies=[Depends(require_role(SystemRole.SYSTEM_ADMIN))],
+ 53 )
+Першого системного адміністратора призначають командою на сервері, оскільки через API надати собі роль неможливо.
+
+3.2 Керування користувачами та журнал дій
+Системний адміністратор шукає користувачів за іменем, адресою, роллю чи станом, змінює їхню роль і тариф або блокує доступ. Блокування негайно завершує всі сеанси користувача. Змінити власну роль або заблокувати себе не можна, тому система не залишиться без адміністратора:
+ 54     if user.id == admin.id and data.model_fields_set & {"system_role", "is_active"}:
+ 55         raise ConflictError("own_account")
+ 56     if data.tariff_code is not None and db.get(Tariff, data.tariff_code) is None:
+ 57         raise UnprocessableError("unknown_tariff")
+ 58     changes = data.model_dump(exclude_unset=True)
+ 59     old_values = {field: getattr(user, field) for field in changes}
+ 60     assign(user, data)
+ 61     if data.is_active is False:
+ 62         end_sessions(db, user.id)
+До журналу записуються входи та невдалі спроби входу, зміни паролів, користувачів, параметрів, тарифів і довідника, а також дії з копіями та сертифікатом. Запис містить автора, час, об’єкт дії та, для змінених значень, їхній новий стан. Він зберігається в тій самій транзакції, що й сама дія, тому одне не може існувати без іншого. Уведена під час невдалого входу адреса не записується: замість неї користувач міг помилково ввести пароль.
+
+3.3 Параметри обчислень, тарифи та довідник
+Адміністратор предметних даних може змінювати пороги обчислень без оновлення програми. Для кожного параметра встановлено допустимі межі, щоб випадкове значення не зробило прогноз безглуздим. Параметри наведено в таблиці 3.2.
+Таблиця 3.2 – Параметри обчислень
+Параметр | Типове значення | Допустимі межі
+Мінімальна повнота даних сеансу | 0,90 | 0,5–1
+Мінімальна повнота даних тесту | 0,95 | 0,5–1
+Найбільше відхилення потужності тестів | 0,15 | 0,01–0,5
+Найбільше відхилення температури тестів, °C | 5 | 1–20
+Мінімальна кількість сумірних тестів | 3 | 2–20
+Невизначеність оцінки користувача | 0,20 | 0,05–0,5
+Невизначеність обліку енергії | 0,02 | 0,001–0,2
+Поріг малого залишку часу, хв | 30 | 1–1440
+Час без зв’язку з пристроєм, хв | 10 | 1–1440
+Поріг погіршення результату тесту | 0,20 | 0,05–0,9
+
+Тариф обмежує кількість джерел, які може додати власник. Якщо обмеження зменшити, наявні джерела збережуться.
+Довідник приладів експортується та імпортується у форматах JSON і CSV. Імпорт додає нові записи й оновлює наявні. Якщо хоча б один рядок некоректний, не змінюється жоден.
+
+3.4 Резервне копіювання та відновлення
+Копія створюється автоматично щодоби або за запитом системного адміністратора; зберігаються сім останніх. Процес відновлення показано на UML-діаграмі взаємодії (рисунок В.2, додаток В). Під час проєктування прийнято такі рішення:
+– назва файлу містить версію структури бази даних, тому несумісну копію сервер відхиляє ще до змін;
+– відновлення відбувається однією транзакцією: у разі помилки залишаються попередні дані;
+– журнал дій до копії не входить, тому відновленням не можна приховати сліди;
+– сеанси користувачів не копіюються, тож після відновлення потрібен новий вхід і раніше завершені сеанси не поновлюються;
+– назва копії із запиту перевіряється за шаблоном, щоб не можна було отримати інший файл сервера.
+Команда pg_restore --clean не вилучає секціонованої таблиці вимірювань. Тому копія спершу перетворюється на сценарій SQL, а утиліта psql замінює таблиці та виконує сценарій в одній транзакції:
+142     with tempfile.TemporaryDirectory() as directory:
+143         script = Path(directory) / "restore.sql"
+144         _run("pg_restore", "--no-owner", f"--file={script}", str(path))
+145         _run(
+146             "psql",
+147             "--no-psqlrc",
+148             "--quiet",
+149             "--single-transaction",
+150             "--set=ON_ERROR_STOP=1",
+151             f"--command={_drop_statement()}",
+152             f"--file={script}",
+153             f"--dbname={get_engine().url.database}",
+154         )
+Код функцій адміністрування наведено в додатку Д.
+
+3.5 Сертифікат і стан системи
+Системний адміністратор бачить власника, видавця та строк дії сертифіката HTTPS і може його замінити. Перед заміною сервер перевіряє строк дії та відповідність закритого ключа. Проксі-сервер помічає новий файл і перечитує налаштування без зупинки. Для першого запуску автоматично створюється самопідписаний сертифікат.
+Сторінка стану показує кількість користувачів, об’єктів і пристроїв на зв’язку, поточні відключення, кількість вимірювань і подій за добу, розмір бази даних, час останньої копії та строк дії сертифіката.
+
+4 ПРИКЛАДНИЙ ПРОГРАМНИЙ ІНТЕРФЕЙС
+До REST API додано 27 операцій, а загальна їх кількість зросла з 50 до 77. Нові операції наведено в таблиці 4.1; усі шляхи починаються з /api/v1. Для роботи з прогнозами достатньо прав глядача об’єкта.
+Таблиця 4.1 – Нові операції REST API
+Метод | Шлях | Призначення
+Глядач або власник об’єкта
+GET | /sources/{source_id}/measurements/export | Експортувати вимірювання
+GET | /sessions/{session_id}/summary | Обчислити енергію та повноту сеансу
+GET | /sources/{source_id}/condition | Оцінити стан джерела за тестами
+POST | /sources/{source_id}/forecasts | Обчислити прогноз автономії
+GET | /sources/{source_id}/forecasts | Переглянути історію прогнозів
+GET | /forecasts/{forecast_id} | Отримати прогноз
+POST | /forecasts/{forecast_id}/explanation | Пояснити прогноз мовою користувача
+Користувач
+GET | /users/me/export | Отримати копію персональних даних
+POST | /users/me/deletion | Вилучити обліковий запис і персональні дані
+GET | /tariffs | Переглянути тарифи
+GET | /appliance-types | Переглянути довідник приладів
+Адміністратор предметних даних
+GET | /admin/settings | Переглянути параметри обчислень
+PATCH | /admin/settings/{key} | Змінити параметр обчислень
+PATCH | /admin/tariffs/{code} | Змінити тариф
+GET | /admin/appliance-types/export | Експортувати довідник приладів
+POST | /admin/appliance-types/import | Імпортувати довідник приладів
+DELETE | /admin/appliance-types/{code} | Вилучити типовий прилад
+Системний адміністратор
+GET | /admin/status | Переглянути стан системи
+GET | /admin/users | Знайти користувачів
+PATCH | /admin/users/{user_id} | Змінити роль, тариф або заблокувати користувача
+GET | /admin/audit-log | Переглянути журнал дій
+GET | /admin/backups | Переглянути резервні копії
+POST | /admin/backups | Створити резервну копію
+GET | /admin/backups/{name} | Завантажити резервну копію
+POST | /admin/backups/{name}/restore | Відновити дані з копії
+GET | /admin/certificate | Перевірити строк дії сертифіката
+PUT | /admin/certificate | Замінити сертифікат
+
+Помилки мають ту саму структуру, що й у лабораторній роботі № 2. Додано код 403 для користувача без потрібної ролі, код 409 для несумісної копії та код 503, якщо утиліта резервного копіювання завершилася з помилкою.
+
+5 ПЕРЕВІРКА РОБОТИ СЕРВЕРНОЇ ЧАСТИНИ
+
+5.1 Автоматизовані тести
+До 34 тестів із лабораторної роботи № 2 додано 46 нових. Вони працюють із PostgreSQL 17 у контейнері Docker, а зовнішній LLM-сервіс замінено імітацією. Склад нових тестів наведено в таблиці 5.1.
+Таблиця 5.1 – Нові автоматизовані тести
+Група | Кількість | Що перевіряється
+Обчислення | 8 | енергія, повнота, медіана, змінний профіль, приклад із документа Vision & Scope, вичерпання опорної енергії
+Прогнози | 16 | добір тестів, попередження, доступ, порівняння з фактом, погіршення тесту, прийняття та відхилення відповіді LLM
+Моніторинг | 5 | початок і завершення відключення, запізнілі записи, одноразовість подій, втрата зв’язку
+Адміністрування | 17 | розмежування ролей, блокування, межі параметрів, тариф, імпорт, копії, невдале відновлення, сертифікат, вилучення персональних даних
+
+Усі 80 тестів виконано успішно. Аналізатор ruff не виявив зауважень до коду застосунку й тестів. Також перевірено, що нову міграцію можна скасувати та застосувати повторно.
+
+5.2 Перевірка бізнес-логіки
+Сервер запущено в Docker, а пристрій замінено програмою-емулятором. Спочатку передано дані трьох контрольних тестів, під час яких джерело віддало 30,6, 30,0 та 29,7 Вт·год. Опорна енергія дорівнює медіані – 30,0 Вт·год.
+Далі емулятор передав дані про відключення, яке триває 100 хвилин за потужності 10 Вт. Сервер сам створив відключення та сеанс роботи. Очікувана віддана енергія становить 10 · 100 / 60 ≈ 16,67 Вт·год, а залишок часу – (30 – 16,67) / 10 ≈ 1,33 год, тобто 80 хвилин. Сервер повернув такий самий результат:
+  1 {
+  2   "reference_energy_wh": 30.0,
+  3   "reference_test_count": 3,
+  4   "delivered_energy_wh": 16.67,
+  5   "completeness": 0.997,
+  6   "average_power_w": 10.0,
+  7   "predicted_minutes": 80.0,
+  8   "lower_minutes": 71.2,
+  9   "upper_minutes": 88.8,
+ 10   "relative_uncertainty": 0.055,
+ 11   "is_reliable": true,
+ 12   "warnings": []
+ 13 }
+У прикладі залишено основні поля, а дробові значення округлено. Доки повний заряд не підтверджено, прогноз містив попередження charge_not_confirmed і був ненадійним. Для цього прогнозу сервер сформував пояснення за шаблоном:
+Прогнозований час роботи – 80 хв, імовірний інтервал – від 71 до 89 хв. [forecast:6]
+Середня потужність навантаження – 10,0 Вт. [load:w]
+Опорну енергію 30,0 Вт·год визначено за сумірними тестами: 3. [source:2]
+Від початку сеансу віддано 16,7 Вт·год; дані охоплюють 99,7 % його тривалості. [session:9]
+Вимірювання спираються на калібрування від 17.12.2026. [calibration:2]
+Це оцінка, а не точне вимірювання заряду або зносу джерела.
+Результати інших перевірок наведено в таблиці 5.2.
+Таблиця 5.2 – Перевірка бізнес-логіки
+Дія | Результат
+Прогноз за профілем: маршрутизатор 9 Вт і лампа 5 Вт із 30-ї хвилини кожної години | 160,7 хв, інтервал від 148,6 до 172,4 хв
+Надходження запису з ознакою наявності мережі | відключення та сеанс завершено
+Тест, у якому джерело віддало лише 20 Вт·год | зміна −34,6 % з інтервалом від −38,3 до −30,9 %
+
+Результат для профілю підтверджує ручний розрахунок. За годину прилади споживають 11,5 Вт·год, за дві – 23 Вт·год. Залишок 7 Вт·год вичерпується так: 4,5 Вт·год за перші 30 хвилин і 2,5 Вт·год за потужності 14 Вт приблизно за 10,7 хвилини. Разом це 160,7 хвилини.
+
+5.3 Перевірка функцій адміністрування
+Функції адміністрування перевірено на тому самому сервері. Результати наведено в таблиці 5.3.
+Таблиця 5.3 – Перевірка функцій адміністрування
+Дія | Результат
+Змінити поріг малого залишку часу з 30 на 120 хвилин | наступний запис пристрою створив подію low_runtime; у журналі збережено старе й нове значення
+Створити резервну копію | файл розміром 97 КБ із зазначенням версії структури 0002
+Відновити дані з копії | дані повернулися до стану копії, а журнал дій зберігся
+Переглянути сертифікат | CN=localhost, до завершення строку дії 89 днів
+Відкрити /health через HTTPS | проксі-сервер передав відповідь застосунку
+
+Хід перевірки показано у відеозаписі, посилання на який наведено в додатку А.
+
+ВИСНОВКИ
+У лабораторній роботі розроблено бізнес-логіку та функції адміністрування серверної частини системи ReserveWatch. Система сама виявляє відключення, обчислює віддану енергію, прогнозує час роботи з імовірним інтервалом, порівнює прогноз із фактом та оцінює зміну стану джерела.
+Для пояснень передбачено LLM, відповідь якої перевіряється за фактами системи. Функції адміністрування розподілено між двома ролями, а всі важливі дії записуються до журналу. Алгоритми подано UML-діаграмами діяльності, а обмін між компонентами – UML-діаграмами взаємодії.
+Правильність роботи підтверджено 80 автоматизованими тестами, ручними розрахунками та перевіркою запущеного сервера. Водночас система має обмеження: взаємодію з LLM перевірено лише на імітації сервісу, події поки не надсилаються на телефон, відновлення пароля через електронну пошту не реалізовано, а копії зберігаються на тому самому сервері. Ці обмеження можна усунути під час розроблення клієнтських застосунків і розгортання системи.
+
+ДОДАТОК А
+Відеозапис
+Посилання на відеозапис у YouTube: https://youtu.be/CWGsf7q_vqM
+Хронологічний опис відеозапису:
+00:00 Вступ
+00:20 Архітектура серверної частини
+00:42 Виявлення відключення
+01:53 Прогноз часу роботи
+02:38 Попередження про ненадійний прогноз
+03:13 Прогноз для змінного навантаження
+03:48 Пояснення прогнозу
+04:30 Функції адміністратора даних
+05:40 Розмежування прав адміністраторів
+06:11 Стан системи та керування користувачами
+07:36 Журнал дій
+08:18 Резервне копіювання та відновлення
+09:41 HTTPS і сертифікат
+10:09 Автоматизовані тести
+10:28 Завершення
+
+ДОДАТОК Б
+UML-діаграми діяльності
+[Зображення наведено у PDF-версії звіту]
+Рисунок Б.1 – Обробка пакета вимірювань
+[Зображення наведено у PDF-версії звіту]
+Рисунок Б.2 – Обчислення прогнозу автономії
+
+ДОДАТОК В
+UML-діаграми взаємодії
+[Зображення наведено у PDF-версії звіту]
+Рисунок В.1 – Створення та пояснення прогнозу
+[Зображення наведено у PDF-версії звіту]
+Рисунок В.2 – Відновлення даних із резервної копії
+
+ДОДАТОК Г
+Програмний код бізнес-логіки
+Повний програмний код серверної частини розміщено в репозиторії GitHub: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen
+Г.1 Файл app/services/calculations.py
+  1 """Математичні методи: енергія, невизначеність і прогноз автономії.
+  2 
+  3 Функції не звертаються до бази даних, тому їх легко перевірити окремо.
+  4 """
+  5 
+  6 from collections import defaultdict
+  7 from collections.abc import Sequence
+  8 from dataclasses import dataclass
+  9 from math import hypot, sqrt
+ 10 from statistics import median, stdev
+ 11 
+ 12 MINUTES_PER_HOUR = 60
+ 13 SECONDS_PER_MINUTE = 60
+ 14 SECONDS_PER_HOUR = 3600
+ 15 # Інтервал t · (1 ± 2u) охоплює приблизно 95 % можливих значень.
+ 16 COVERAGE_FACTOR = 2
+ 17 
+ 18 
+ 19 @dataclass(frozen=True)
+ 20 class ApplianceUse:
+ 21     """Робота приладу в профілі навантаження."""
+ 22 
+ 23     appliance_id: int
+ 24     power_w: float
+ 25     uncertainty: float
+ 26     start_minute: float
+ 27     duration_minutes: float
+ 28 
+ 29 
+ 30 @dataclass(frozen=True)
+ 31 class LoadSegment:
+ 32     """Проміжок профілю зі сталою потужністю."""
+ 33 
+ 34     duration_minutes: float
+ 35     power_w: float
+ 36 
+ 37     @property
+ 38     def energy_wh(self) -> float:
+ 39         return self.power_w * self.duration_minutes / MINUTES_PER_HOUR
+ 40 
+ 41 
+ 42 @dataclass(frozen=True)
+ 43 class Load:
+ 44     """Навантаження: проміжки, що повторюються, і відносна невизначеність."""
+ 45 
+ 46     segments: tuple[LoadSegment, ...]
+ 47     uncertainty: float
+ 48 
+ 49     @property
+ 50     def cycle_minutes(self) -> float:
+ 51         return sum(segment.duration_minutes for segment in self.segments)
+ 52 
+ 53     @property
+ 54     def cycle_energy_wh(self) -> float:
+ 55         return sum(segment.energy_wh for segment in self.segments)
+ 56 
+ 57     @property
+ 58     def average_power_w(self) -> float:
+ 59         return self.cycle_energy_wh * MINUTES_PER_HOUR / self.cycle_minutes
+ 60 
+ 61 
+ 62 @dataclass(frozen=True)
+ 63 class Runtime:
+ 64     """Прогнозований час роботи з межами інтервалу, хв."""
+ 65 
+ 66     minutes: float
+ 67     lower_minutes: float
+ 68     upper_minutes: float
+ 69     uncertainty: float
+ 70 
+ 71 
+ 72 def delivered_energy_wh(power_seconds: float) -> float:
+ 73     """Формула (1): сума добутків потужності й тривалості, поділена на 3600."""
+ 74     return power_seconds / SECONDS_PER_HOUR
+ 75 
+ 76 
+ 77 def completeness(covered_s: float, total_s: float) -> float:
+ 78     """Формула (2): частка сеансу, для якої є достовірні дані."""
+ 79     return min(covered_s / total_s, 1.0) if total_s > 0 else 0.0
+ 80 
+ 81 
+ 82 def constant_load(power_w: float, uncertainty: float) -> Load:
+ 83     """Описує стале навантаження як профіль з одного проміжку."""
+ 84     return Load((LoadSegment(MINUTES_PER_HOUR, power_w),), uncertainty)
+ 85 
+ 86 
+ 87 def profile_load(uses: Sequence[ApplianceUse]) -> Load:
+ 88     """Перетворює роботу приладів, що може перекриватися, на послідовні проміжки."""
+ 89     ends = [use.start_minute + use.duration_minutes for use in uses]
+ 90     bounds = sorted({0.0, *(use.start_minute for use in uses), *ends})
+ 91     segments = []
+ 92     for start, end in zip(bounds, bounds[1:], strict=False):
+ 93         power_w = sum(
+ 94             use.power_w
+ 95             for use, use_end in zip(uses, ends, strict=True)
+ 96             if use.start_minute <= start and use_end >= end
+ 97         )
+ 98         segments.append(LoadSegment(end - start, power_w))
+ 99     return Load(tuple(segments), _profile_uncertainty(uses))
+100 
+101 
+102 def _profile_uncertainty(uses: Sequence[ApplianceUse]) -> float:
+103     """Додає похибки різних приладів квадратично, бо вони незалежні."""
+104     energy = defaultdict(float)
+105     uncertainty = {}
+106     for use in uses:
+107         energy[use.appliance_id] += use.power_w * use.duration_minutes
+108         uncertainty[use.appliance_id] = use.uncertainty
+109     errors = [energy[key] * uncertainty[key] for key in energy]
+110     return sqrt(sum(error**2 for error in errors)) / sum(energy.values())
+111 
+112 
+113 def runtime_minutes(load: Load, energy_wh: float, offset_minutes: float = 0) -> float:
+114     """Послідовно віднімає енергію проміжків, доки залишок не вичерпається.
+115 
+116     Профіль повторюється циклічно й починається зі зсуву offset_minutes.
+117     Для сталого навантаження результат збігається з формулою (3).
+118     """
+119     if energy_wh <= 0:
+120         return 0.0
+121     full_cycles, remaining_wh = divmod(energy_wh, load.cycle_energy_wh)
+122     elapsed = full_cycles * load.cycle_minutes
+123     for segment in _rotate(load, offset_minutes):
+124         if segment.power_w > 0 and segment.energy_wh >= remaining_wh:
+125             return elapsed + remaining_wh / segment.power_w * MINUTES_PER_HOUR
+126         remaining_wh -= segment.energy_wh
+127         elapsed += segment.duration_minutes
+128     return elapsed
+129 
+130 
+131 def _rotate(load: Load, offset_minutes: float) -> list[LoadSegment]:
+132     """Починає цикл профілю з потрібної хвилини."""
+133     skipped = offset_minutes % load.cycle_minutes
+134     for index, segment in enumerate(load.segments):
+135         if skipped < segment.duration_minutes:
+136             head = LoadSegment(segment.duration_minutes - skipped, segment.power_w)
+137             tail = LoadSegment(skipped, segment.power_w)
+138             return [head, *load.segments[index + 1 :], *load.segments[:index], tail]
+139         skipped -= segment.duration_minutes
+140     return list(load.segments)
+141 
+142 
+143 def predict_runtime(
+144     load: Load,
+145     reference_wh: float,
+146     reference_uncertainty: float,
+147     delivered_wh: float,
+148     metering_uncertainty: float,
+149     offset_minutes: float = 0,
+150 ) -> Runtime:
+151     """Обчислює прогноз (3) та його відносну невизначеність (4)."""
+152     remaining_wh = reference_wh - delivered_wh
+153     energy_error_wh = hypot(
+154         reference_wh * reference_uncertainty, delivered_wh * metering_uncertainty
+155     )
+156     if remaining_wh <= 0:
+157         # Опорну енергію вичерпано: відома лише верхня межа залишку.
+158         upper = runtime_minutes(load, COVERAGE_FACTOR * energy_error_wh, offset_minutes)
+159         return Runtime(0.0, 0.0, upper, 1.0)
+160     uncertainty = hypot(energy_error_wh / remaining_wh, load.uncertainty)
+161     spread_wh = remaining_wh * COVERAGE_FACTOR * uncertainty
+162     return Runtime(
+163         minutes=runtime_minutes(load, remaining_wh, offset_minutes),
+164         lower_minutes=runtime_minutes(load, remaining_wh - spread_wh, offset_minutes),
+165         upper_minutes=runtime_minutes(load, remaining_wh + spread_wh, offset_minutes),
+166         uncertainty=uncertainty,
+167     )
+168 
+169 
+170 def reference_energy(energies_wh: Sequence[float], min_uncertainty: float) -> tuple[float, float]:
+171     """Повертає медіану енергії тестів і її відносну невизначеність.
+172 
+173     Розкид тестів не може зробити оцінку точнішою за сам облік енергії.
+174     """
+175     middle = median(energies_wh)
+176     spread = stdev(energies_wh) / middle if len(energies_wh) > 1 else 0.0
+177     return middle, max(spread, min_uncertainty)
+178 
+179 
+180 def relative_change(first: float, last: float, uncertainty: float) -> tuple[float, float]:
+181     """Повертає відносну зміну величини та половину ширини її інтервалу."""
+182     ratio = last / first
+183     return ratio - 1, COVERAGE_FACTOR * ratio * hypot(uncertainty, uncertainty)
+Г.2 Файл app/services/forecasts.py
+  1 """Прогноз автономії та його порівняння з фактичним часом роботи."""
+  2 
+  3 from dataclasses import dataclass
+  4 from datetime import datetime, timedelta
+  5 
+  6 from sqlalchemy import select
+  7 from sqlalchemy.orm import Session
+  8 
+  9 from app.errors import UnprocessableError
+ 10 from app.models import Appliance, DischargeSession, Forecast, LoadProfile, PowerSource
+ 11 from app.schemas.forecast import ForecastCreate
+ 12 from app.services import calculation_settings, discharge
+ 13 from app.services.calculations import (
+ 14     SECONDS_PER_MINUTE,
+ 15     ApplianceUse,
+ 16     Load,
+ 17     Runtime,
+ 18     constant_load,
+ 19     predict_runtime,
+ 20     profile_load,
+ 21 )
+ 22 from app.services.common import save
+ 23 
+ 24 RECENT_POWER_WINDOW = timedelta(minutes=15)
+ 25 
+ 26 
+ 27 @dataclass(frozen=True)
+ 28 class Estimate:
+ 29     """Прогноз разом із даними, на яких він ґрунтується."""
+ 30 
+ 31     runtime: Runtime
+ 32     load: Load
+ 33     reference: discharge.ReferenceEnergy
+ 34     session: discharge.DischargeSummary | None
+ 35     warnings: list[str]
+ 36 
+ 37 
+ 38 def build_profile_load(db: Session, profile: LoadProfile) -> Load:
+ 39     """Поєднує елементи профілю з параметрами приладів."""
+ 40     appliance_ids = {item.appliance_id for item in profile.items}
+ 41     statement = select(Appliance).where(Appliance.id.in_(appliance_ids))
+ 42     appliances = {appliance.id: appliance for appliance in db.scalars(statement)}
+ 43     return profile_load(
+ 44         [
+ 45             ApplianceUse(
+ 46                 appliance_id=item.appliance_id,
+ 47                 power_w=appliances[item.appliance_id].power_w * item.quantity,
+ 48                 uncertainty=appliances[item.appliance_id].power_uncertainty,
+ 49                 start_minute=item.start_minute,
+ 50                 duration_minutes=item.duration_minutes,
+ 51             )
+ 52             for item in profile.items
+ 53         ]
+ 54     )
+ 55 
+ 56 
+ 57 def measured_load(
+ 58     db: Session, session: DischargeSession, metering_uncertainty: float, now: datetime
+ 59 ) -> Load | None:
+ 60     """Описує поточне навантаження за останніми вимірюваннями сеансу."""
+ 61     recent = discharge.measure_recent_power(db, session, now, RECENT_POWER_WINDOW)
+ 62     if recent is None:
+ 63         return None
+ 64     power_w, deviation = recent
+ 65     return constant_load(power_w, max(deviation, metering_uncertainty))
+ 66 
+ 67 
+ 68 def estimate(
+ 69     db: Session,
+ 70     source: PowerSource,
+ 71     session: DischargeSession | None,
+ 72     load: Load,
+ 73     now: datetime,
+ 74     *,
+ 75     is_fully_charged: bool,
+ 76 ) -> Estimate:
+ 77     """Обчислює прогноз часу роботи, що лишився від now."""
+ 78     settings = calculation_settings.load(db)
+ 79     reference = discharge.get_reference_energy(db, source, settings, now)
+ 80     summary = discharge.summarize(db, session, now) if session else None
+ 81     runtime = predict_runtime(
+ 82         load,
+ 83         reference_wh=reference.energy_wh,
+ 84         reference_uncertainty=reference.uncertainty,
+ 85         delivered_wh=summary.energy_wh if summary else 0.0,
+ 86         metering_uncertainty=settings.metering_uncertainty,
+ 87         offset_minutes=summary.duration_s / SECONDS_PER_MINUTE if summary else 0.0,
+ 88     )
+ 89     checks = {
+ 90         "charge_not_confirmed": not is_fully_charged,
+ 91         "data_gaps": summary is not None
+ 92         and summary.completeness < settings.min_session_completeness,
+ 93         "reference_exceeded": runtime.minutes == 0,
+ 94         "too_few_tests": reference.is_preliminary,
+ 95     }
+ 96     warnings = [code for code, is_raised in checks.items() if is_raised]
+ 97     return Estimate(runtime, load, reference, summary, warnings)
+ 98 
+ 99 
+100 def _select_load(
+101     db: Session,
+102     source: PowerSource,
+103     session: DischargeSession | None,
+104     data: ForecastCreate,
+105     now: datetime,
+106 ) -> tuple[Load, int | None]:
+107     """Вибирає навантаження: із запиту, профілю сеансу або вимірювань."""
+108     if data.power_w is not None:
+109         return constant_load(data.power_w, data.power_uncertainty), None
+110     profile_id = data.load_profile_id or (session.load_profile_id if session else None)
+111     if profile_id is not None:
+112         profile = db.get(LoadProfile, profile_id)
+113         if profile is None or profile.site_id != source.site_id:
+114             raise UnprocessableError("invalid_reference")
+115         return build_profile_load(db, profile), profile.id
+116     if session is not None:
+117         settings = calculation_settings.load(db)
+118         load = measured_load(db, session, settings.metering_uncertainty, now)
+119         if load is not None:
+120             return load, None
+121     raise UnprocessableError("load_required")
+122 
+123 
+124 def create_forecast(
+125     db: Session, source: PowerSource, data: ForecastCreate, now: datetime
+126 ) -> Forecast:
+127     """Обчислює і зберігає прогноз для поточного сеансу або майбутнього розряду."""
+128     session = discharge.get_active_session(db, source.id)
+129     load, profile_id = _select_load(db, source, session, data, now)
+130     is_fully_charged = session.is_fully_charged if session else data.is_fully_charged
+131     result = estimate(db, source, session, load, now, is_fully_charged=is_fully_charged)
+132     unreliable = set(result.warnings) - {"too_few_tests"}
+133     forecast = Forecast(
+134         source_id=source.id,
+135         session_id=session.id if session else None,
+136         load_profile_id=profile_id,
+137         reference_energy_wh=result.reference.energy_wh,
+138         reference_test_count=len(result.reference.tests),
+139         delivered_energy_wh=result.session.energy_wh if result.session else 0.0,
+140         completeness=result.session.completeness if result.session else None,
+141         average_power_w=load.average_power_w,
+142         predicted_minutes=result.runtime.minutes,
+143         lower_minutes=result.runtime.lower_minutes,
+144         upper_minutes=result.runtime.upper_minutes,
+145         relative_uncertainty=result.runtime.uncertainty,
+146         is_preliminary=result.reference.is_preliminary,
+147         is_reliable=not unreliable,
+148         warnings=result.warnings,
+149         created_at=now,
+150     )
+151     return save(db, forecast)
+152 
+153 
+154 def estimate_active_runtime(
+155     db: Session, source: PowerSource, session: DischargeSession, now: datetime
+156 ) -> Runtime | None:
+157     """Оцінює залишок часу поточного сеансу для сповіщення."""
+158     if session.load_profile_id is not None:
+159         load = build_profile_load(db, db.get(LoadProfile, session.load_profile_id))
+160     else:
+161         settings = calculation_settings.load(db)
+162         load = measured_load(db, session, settings.metering_uncertainty, now)
+163     if load is None:
+164         return None
+165     is_charged = session.is_fully_charged
+166     return estimate(db, source, session, load, now, is_fully_charged=is_charged).runtime
+167 
+168 
+169 def compare_with_actual(db: Session, session: DischargeSession) -> None:
+170     """Записує похибку прогнозів сеансу.
+171 
+172     Якщо джерело не розрядилося до кінця, фактична автономія невідома, тому
+173     похибка не визначається.
+174     """
+175     for forecast in db.scalars(select(Forecast).where(Forecast.session_id == session.id)):
+176         forecast.actual_minutes = forecast.relative_error = None
+177         if session.ended_at is None or not session.is_full_discharge:
+178             continue
+179         actual = (session.ended_at - forecast.created_at).total_seconds() / SECONDS_PER_MINUTE
+180         if actual > 0:
+181             forecast.actual_minutes = actual
+182             forecast.relative_error = (forecast.predicted_minutes - actual) / actual
+Г.3 Файл app/services/monitoring.py
+  1 """Виявлення відключень, малого залишку часу та втрати зв'язку."""
+  2 
+  3 from collections.abc import Sequence
+  4 from datetime import datetime, timedelta
+  5 from typing import NamedTuple, Protocol
+  6 
+  7 from sqlalchemy import exists, select
+  8 from sqlalchemy.orm import Session
+  9 
+ 10 from app.models import (
+ 11     Device,
+ 12     DischargeSession,
+ 13     Event,
+ 14     EventType,
+ 15     Measurement,
+ 16     Outage,
+ 17     OutageOrigin,
+ 18     PowerSource,
+ 19     SessionKind,
+ 20     Site,
+ 21 )
+ 22 from app.services import calculation_settings, discharge, forecasts
+ 23 from app.services.activity import add_outage_event
+ 24 
+ 25 
+ 26 class MainsRecord(Protocol):
+ 27     """Частина вимірювання, потрібна для визначення стану електромережі."""
+ 28 
+ 29     measured_at: datetime
+ 30     is_mains_present: bool | None
+ 31     is_time_approximate: bool
+ 32 
+ 33 
+ 34 class MainsState(NamedTuple):
+ 35     """Останній відомий стан електромережі за даними пристрою."""
+ 36 
+ 37     measured_at: datetime
+ 38     is_present: bool
+ 39 
+ 40 
+ 41 def get_last_mains_state(db: Session, device_id: int) -> MainsState | None:
+ 42     """Повертає стан мережі з найновішого запису пристрою."""
+ 43     statement = (
+ 44         select(Measurement.measured_at, Measurement.is_mains_present)
+ 45         .where(
+ 46             Measurement.device_id == device_id,
+ 47             Measurement.is_mains_present.is_not(None),
+ 48             Measurement.is_time_approximate.is_(False),
+ 49         )
+ 50         .order_by(Measurement.measured_at.desc())
+ 51         .limit(1)
+ 52     )
+ 53     row = db.execute(statement).one_or_none()
+ 54     return MainsState(*row) if row else None
+ 55 
+ 56 
+ 57 def track_mains(
+ 58     db: Session, device: Device, records: Sequence[MainsRecord], last_state: MainsState | None
+ 59 ) -> None:
+ 60     """Веде журнал відключень за змінами стану мережі.
+ 61 
+ 62     Пакет із буфера може містити ціле відключення, тому записи розглядаються
+ 63     послідовно. Запізнілі записи й записи з наближеним часом не враховуються.
+ 64     """
+ 65     usable = [
+ 66         record
+ 67         for record in records
+ 68         if record.is_mains_present is not None
+ 69         and not record.is_time_approximate
+ 70         and (last_state is None or record.measured_at > last_state.measured_at)
+ 71     ]
+ 72     is_present = last_state.is_present if last_state else True
+ 73     for record in sorted(usable, key=lambda item: item.measured_at):
+ 74         if record.is_mains_present == is_present:
+ 75             continue
+ 76         is_present = record.is_mains_present
+ 77         if is_present:
+ 78             _finish_outage(db, device.source, record.measured_at)
+ 79         else:
+ 80             _start_outage(db, device.source, record.measured_at)
+ 81 
+ 82 
+ 83 def _get_active_outage(db: Session, site_id: int) -> Outage | None:
+ 84     """Блокує об'єкт, щоб кілька пристроїв не створили різних відключень."""
+ 85     db.execute(select(Site.id).where(Site.id == site_id).with_for_update())
+ 86     return db.scalar(select(Outage).where(Outage.site_id == site_id, Outage.ended_at.is_(None)))
+ 87 
+ 88 
+ 89 def _start_outage(db: Session, source: PowerSource, started_at: datetime) -> None:
+ 90     """Починає сеанс джерела в межах наявного або нового відключення."""
+ 91     outage = _get_active_outage(db, source.site_id)
+ 92     if outage is None:
+ 93         outage = Outage(site_id=source.site_id, origin=OutageOrigin.DEVICE, started_at=started_at)
+ 94         db.add(outage)
+ 95         db.flush()
+ 96         add_outage_event(db, outage, EventType.OUTAGE_STARTED, started_at)
+ 97     if discharge.get_active_session(db, source.id) is None:
+ 98         session = DischargeSession(
+ 99             source_id=source.id,
+100             outage_id=outage.id,
+101             kind=SessionKind.OUTAGE,
+102             started_at=started_at,
+103         )
+104         db.add(session)
+105         db.flush()
+106 
+107 
+108 def _finish_outage(db: Session, source: PowerSource, ended_at: datetime) -> None:
+109     """Завершує сеанс джерела та відключення, яке виявив пристрій."""
+110     outage = _get_active_outage(db, source.site_id)
+111     session = discharge.get_active_session(db, source.id)
+112     if session and session.kind is SessionKind.OUTAGE and session.started_at < ended_at:
+113         session.ended_at = ended_at
+114     if outage and outage.origin is OutageOrigin.DEVICE and outage.started_at < ended_at:
+115         outage.ended_at = ended_at
+116         add_outage_event(db, outage, EventType.OUTAGE_ENDED, ended_at)
+117     db.flush()
+118 
+119 
+120 def check_low_runtime(db: Session, source: PowerSource, now: datetime) -> None:
+121     """Один раз за сеанс створює подію про малий залишок часу."""
+122     session = discharge.get_active_session(db, source.id)
+123     if session is None or _has_event(
+124         db, source.id, EventType.LOW_RUNTIME, since=session.started_at
+125     ):
+126         return
+127     runtime = forecasts.estimate_active_runtime(db, source, session, now)
+128     limit = calculation_settings.load(db).low_runtime_minutes
+129     if runtime is not None and runtime.minutes < limit:
+130         db.add(
+131             Event(
+132                 site_id=source.site_id,
+133                 source_id=source.id,
+134                 outage_id=session.outage_id,
+135                 type=EventType.LOW_RUNTIME,
+136                 occurred_at=now,
+137             )
+138         )
+139 
+140 
+141 def _has_event(db: Session, source_id: int, event_type: EventType, since: datetime) -> bool:
+142     condition = exists().where(
+143         Event.source_id == source_id, Event.type == event_type, Event.occurred_at >= since
+144     )
+145     return db.scalar(select(condition))
+146 
+147 
+148 def find_offline_devices(db: Session, now: datetime) -> int:
+149     """Створює події про пристрої, які перестали надсилати дані."""
+150     limit = timedelta(minutes=calculation_settings.load(db).device_offline_minutes)
+151     statement = select(Device).where(Device.revoked_at.is_(None), Device.last_seen_at < now - limit)
+152     created = 0
+153     for device in db.scalars(statement):
+154         if _has_event(db, device.source_id, EventType.DEVICE_OFFLINE, since=device.last_seen_at):
+155             continue
+156         db.add(
+157             Event(
+158                 site_id=device.site_id,
+159                 source_id=device.source_id,
+160                 type=EventType.DEVICE_OFFLINE,
+161                 occurred_at=now,
+162             )
+163         )
+164         created += 1
+165     db.commit()
+166     return created
+
+ДОДАТОК Д
+Програмний код функцій адміністрування
+Д.1 Файл app/services/administration.py
+  1 """Керування користувачами й тарифами та стан системи."""
+  2 
+  3 from datetime import UTC, datetime, timedelta
+  4 
+  5 from sqlalchemy import Select, func, or_, select, update
+  6 from sqlalchemy.orm import Session
+  7 
+  8 from app.errors import ConflictError, NotFoundError, UnprocessableError
+  9 from app.models import (
+ 10     AuditAction,
+ 11     Device,
+ 12     Event,
+ 13     Measurement,
+ 14     Outage,
+ 15     Site,
+ 16     SystemRole,
+ 17     Tariff,
+ 18     User,
+ 19     UserSession,
+ 20 )
+ 21 from app.schemas.administration import SystemStatus, TariffUpdate, UserAdminUpdate
+ 22 from app.services import audit, backups, calculation_settings, certificates
+ 23 from app.services.common import assign, order_by_name, save
+ 24 
+ 25 
+ 26 def user_list_statement(
+ 27     admin: User, query: str | None, role: SystemRole | None, is_active: bool | None
+ 28 ) -> Select[tuple[User]]:
+ 29     """Формує запит на користувачів за частиною імені чи адреси, роллю та станом."""
+ 30     statement = select(User).order_by(order_by_name(User.full_name, admin), User.id)
+ 31     if query:
+ 32         statement = statement.where(
+ 33             or_(
+ 34                 User.full_name.icontains(query, autoescape=True),
+ 35                 User.email.icontains(query, autoescape=True),
+ 36             )
+ 37         )
+ 38     if role is not None:
+ 39         statement = statement.where(User.system_role == role)
+ 40     if is_active is not None:
+ 41         statement = statement.where(User.is_active == is_active)
+ 42     return statement
+ 43 
+ 44 
+ 45 def change_user(db: Session, admin: User, user_id: int, data: UserAdminUpdate) -> User:
+ 46     """Змінює роль, тариф або блокування; блокування завершує всі сеанси.
+ 47 
+ 48     Власну роль і доступ змінити не можна, тому система не залишиться без
+ 49     адміністратора.
+ 50     """
+ 51     user = db.get(User, user_id)
+ 52     if user is None:
+ 53         raise NotFoundError
+ 54     if user.id == admin.id and data.model_fields_set & {"system_role", "is_active"}:
+ 55         raise ConflictError("own_account")
+ 56     if data.tariff_code is not None and db.get(Tariff, data.tariff_code) is None:
+ 57         raise UnprocessableError("unknown_tariff")
+ 58     changes = data.model_dump(exclude_unset=True)
+ 59     old_values = {field: getattr(user, field) for field in changes}
+ 60     assign(user, data)
+ 61     if data.is_active is False:
+ 62         end_sessions(db, user.id)
+ 63     audit.record(
+ 64         db,
+ 65         AuditAction.USER_CHANGED,
+ 66         actor_id=admin.id,
+ 67         target=f"user:{user.id}",
+ 68         old=old_values,
+ 69         new=changes,
+ 70     )
+ 71     return save(db, user)
+ 72 
+ 73 
+ 74 def end_sessions(db: Session, user_id: int) -> None:
+ 75     """Завершує всі сеанси користувача."""
+ 76     db.execute(
+ 77         update(UserSession)
+ 78         .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+ 79         .values(revoked_at=datetime.now(UTC))
+ 80     )
+ 81 
+ 82 
+ 83 def change_tariff(db: Session, admin: User, code: str, data: TariffUpdate) -> Tariff:
+ 84     """Змінює умови тарифу; наявні джерела понад нове обмеження зберігаються."""
+ 85     tariff = db.get(Tariff, code)
+ 86     if tariff is None:
+ 87         raise NotFoundError
+ 88     assign(tariff, data)
+ 89     audit.record(
+ 90         db,
+ 91         AuditAction.TARIFF_CHANGED,
+ 92         actor_id=admin.id,
+ 93         target=code,
+ 94         new=data.model_dump(mode="json", exclude_unset=True),
+ 95     )
+ 96     return save(db, tariff)
+ 97 
+ 98 
+ 99 def get_status(db: Session, now: datetime) -> SystemStatus:
+100     """Збирає показники роботи системи для адміністратора."""
+101     offline_minutes = calculation_settings.load(db).device_offline_minutes
+102     day_ago = now - timedelta(days=1)
+103     active_device = Device.revoked_at.is_(None)
+104     counts = {
+105         "users": select(func.count()).select_from(User),
+106         "blocked_users": select(func.count()).select_from(User).where(User.is_active.is_(False)),
+107         "sites": select(func.count()).select_from(Site),
+108         "devices": select(func.count()).select_from(Device).where(active_device),
+109         "devices_online": select(func.count())
+110         .select_from(Device)
+111         .where(active_device, Device.last_seen_at >= now - timedelta(minutes=offline_minutes)),
+112         "active_outages": select(func.count()).select_from(Outage).where(Outage.ended_at.is_(None)),
+113         "measurements_last_day": select(func.count())
+114         .select_from(Measurement)
+115         .where(Measurement.measured_at >= day_ago, Measurement.measured_at <= now),
+116         "events_last_day": select(func.count())
+117         .select_from(Event)
+118         .where(Event.occurred_at >= day_ago, Event.occurred_at <= now),
+119         "database_size_bytes": select(func.pg_database_size(func.current_database())),
+120     }
+121     copies = backups.list_backups()
+122     certificate = certificates.read_current(now)
+123     return SystemStatus(
+124         **{name: db.scalar(statement) for name, statement in counts.items()},
+125         last_backup_at=copies[0].created_at if copies else None,
+126         certificate_days_left=certificate.days_left if certificate else None,
+127     )
+Д.2 Файл app/services/backups.py
+  1 """Резервні копії бази даних засобами pg_dump, pg_restore і psql."""
+  2 
+  3 import logging
+  4 import os
+  5 import re
+  6 import subprocess
+  7 import tempfile
+  8 from dataclasses import dataclass
+  9 from datetime import UTC, datetime
+ 10 from pathlib import Path
+ 11 
+ 12 from sqlalchemy import text
+ 13 from sqlalchemy.orm import Session
+ 14 
+ 15 from app.config import get_settings
+ 16 from app.database import get_engine
+ 17 from app.errors import ConflictError, NotFoundError, ServiceError
+ 18 from app.models import AuditAction, AuditRecord, Base
+ 19 from app.services import audit
+ 20 
+ 21 logger = logging.getLogger(__name__)
+ 22 
+ 23 # Назва містить час і версію структури БД, з якою сумісна копія.
+ 24 NAME_PATTERN = re.compile(r"reservewatch-(\d{8}T\d{12}Z)-(\w+)\.dump")
+ 25 TIME_FORMAT = "%Y%m%dT%H%M%S%fZ"
+ 26 COMMAND_TIMEOUT_S = 3600
+ 27 # Відновлення не чекає нескінченно на таблиці, зайняті іншими запитами.
+ 28 LOCK_TIMEOUT = "-c lock_timeout=30s"
+ 29 
+ 30 
+ 31 @dataclass(frozen=True)
+ 32 class Backup:
+ 33     """Файл резервної копії."""
+ 34 
+ 35     name: str
+ 36     created_at: datetime
+ 37     schema_version: str
+ 38     size_bytes: int
+ 39 
+ 40 
+ 41 def _describe(path: Path) -> Backup:
+ 42     created_at, schema_version = NAME_PATTERN.fullmatch(path.name).groups()
+ 43     return Backup(
+ 44         name=path.name,
+ 45         created_at=datetime.strptime(created_at, TIME_FORMAT).replace(tzinfo=UTC),
+ 46         schema_version=schema_version,
+ 47         size_bytes=path.stat().st_size,
+ 48     )
+ 49 
+ 50 
+ 51 def list_backups() -> list[Backup]:
+ 52     """Повертає копії від новіших до давніших."""
+ 53     paths = get_settings().backup_dir.glob("*.dump")
+ 54     copies = [_describe(path) for path in paths if NAME_PATTERN.fullmatch(path.name)]
+ 55     return sorted(copies, key=lambda copy: copy.created_at, reverse=True)
+ 56 
+ 57 
+ 58 def get_path(name: str) -> Path:
+ 59     """Перевіряє назву, щоб запит не вийшов за межі каталогу копій."""
+ 60     path = get_settings().backup_dir / name
+ 61     if not NAME_PATTERN.fullmatch(name) or not path.is_file():
+ 62         raise NotFoundError
+ 63     return path
+ 64 
+ 65 
+ 66 def _run(program: str, *arguments: str) -> None:
+ 67     """Запускає утиліту PostgreSQL; пароль передається через середовище."""
+ 68     url = get_engine().url
+ 69     environment = {
+ 70         **os.environ,
+ 71         "PGHOST": url.host or "localhost",
+ 72         "PGPORT": str(url.port or 5432),
+ 73         "PGUSER": url.username or "",
+ 74         "PGPASSWORD": url.password or "",
+ 75         "PGOPTIONS": LOCK_TIMEOUT,
+ 76     }
+ 77     try:
+ 78         subprocess.run(
+ 79             [program, *arguments],
+ 80             env=environment,
+ 81             check=True,
+ 82             capture_output=True,
+ 83             timeout=COMMAND_TIMEOUT_S,
+ 84         )
+ 85     except (OSError, subprocess.SubprocessError) as error:
+ 86         logger.error("%s failed: %s", program, getattr(error, "stderr", None) or error)
+ 87         raise ServiceError("backup_failed") from error
+ 88 
+ 89 
+ 90 def _get_schema_version(db: Session) -> str:
+ 91     return db.scalar(text("SELECT version_num FROM alembic_version"))
+ 92 
+ 93 
+ 94 def create_backup(db: Session, actor_id: int | None) -> Backup:
+ 95     """Створює узгоджену копію й вилучає найдавніші понад дозволену кількість.
+ 96 
+ 97     Журнал дій не копіюється, щоб відновлення його не змінило. Сеанси
+ 98     користувачів теж не зберігаються: після відновлення потрібен новий вхід.
+ 99     """
+100     settings = get_settings()
+101     settings.backup_dir.mkdir(parents=True, exist_ok=True)
+102     created_at = datetime.now(UTC).strftime(TIME_FORMAT)
+103     path = settings.backup_dir / f"reservewatch-{created_at}-{_get_schema_version(db)}.dump"
+104     unfinished = path.with_suffix(".tmp")
+105     try:
+106         _run(
+107             "pg_dump",
+108             "--format=custom",
+109             "--exclude-table=audit_log",
+110             "--exclude-table-data=user_sessions",
+111             f"--file={unfinished}",
+112             f"--dbname={get_engine().url.database}",
+113         )
+114         unfinished.replace(path)
+115     finally:
+116         unfinished.unlink(missing_ok=True)
+117     audit.record(db, AuditAction.BACKUP_CREATED, actor_id=actor_id, target=path.name)
+118     db.commit()
+119     for outdated in list_backups()[settings.backup_keep :]:
+120         (settings.backup_dir / outdated.name).unlink(missing_ok=True)
+121     return _describe(path)
+122 
+123 
+124 def _drop_statement() -> str:
+125     """Формує вилучення всіх таблиць, крім журналу дій."""
+126     names = [name for name in Base.metadata.tables if name != AuditRecord.__tablename__]
+127     return f"DROP TABLE {', '.join(names)}, alembic_version CASCADE"
+128 
+129 
+130 def restore_backup(db: Session, actor_id: int, name: str) -> Backup:
+131     """Відновлює базу однією транзакцією; у разі помилки дані не змінюються.
+132 
+133     Копія спершу розгортається у сценарій SQL: pg_restore --clean не вміє
+134     вилучати секціоновані таблиці. Пошкоджений файл виявляється до змін у базі.
+135     """
+136     path = get_path(name)
+137     backup = _describe(path)
+138     if backup.schema_version != _get_schema_version(db):
+139         raise ConflictError("backup_incompatible")
+140     # Відкрита транзакція запиту заблокувала б таблиці для pg_restore.
+141     db.commit()
+142     with tempfile.TemporaryDirectory() as directory:
+143         script = Path(directory) / "restore.sql"
+144         _run("pg_restore", "--no-owner", f"--file={script}", str(path))
+145         _run(
+146             "psql",
+147             "--no-psqlrc",
+148             "--quiet",
+149             "--single-transaction",
+150             "--set=ON_ERROR_STOP=1",
+151             f"--command={_drop_statement()}",
+152             f"--file={script}",
+153             f"--dbname={get_engine().url.database}",
+154         )
+155     # Старі з'єднання пам'ятають плани запитів до вилучених таблиць.
+156     get_engine().dispose()
+157     audit.record(db, AuditAction.BACKUP_RESTORED, actor_id=actor_id, target=name)
+158     db.commit()
+159     return backup
+160 
+161 
+162 def is_backup_due(now: datetime) -> bool:
+163     """Визначає, чи минув інтервал від останньої копії."""
+164     copies = list_backups()
+165     if not copies:
+166         return True
+167     age_hours = (now - copies[0].created_at).total_seconds() / 3600
+168     return age_hours >= get_settings().backup_interval_hours
