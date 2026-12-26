@@ -1,0 +1,993 @@
+Харківський національний університет радіоелектроніки
+Факультет комп’ютерних наук
+
+Кафедра програмної інженерії
+
+
+
+З В І Т
+до лабораторної роботи № 4
+з дисципліни “Аналіз та рефакторинг коду”
+на тему: “Створення IoT клієнта”
+
+
+
+
+
+
+Виконав:	Перевірив:
+здобувач осв. гр. ПЗПІ-24-5	асистент кафедри ПІ,
+Кулик Євген Вадимович	Дашенков Дмитро Сергійович
+
+
+
+
+
+Харків 2026
+ЗМІСТ
+ЗАГАЛЬНІ ВІДОМОСТІ | 3
+1 АРХІТЕКТУРНІ РІШЕННЯ | 4
+1.1 Апаратна частина | 4
+1.2 Будова програмного забезпечення | 5
+1.3 Технології та інструменти | 6
+2 ВЗАЄМОДІЯ З КОРИСТУВАЧЕМ І СЕРВЕРОМ | 7
+3 БІЗНЕС-ЛОГІКА | 8
+3.1 Вимірювання та фільтрування | 8
+3.2 Обчислення енергії та середніх значень | 9
+3.3 Виявлення відключень і сеансів | 9
+3.4 Буфер записів і визначення часу | 10
+3.5 Передавання на сервер | 10
+4 ФУНКЦІЇ НАЛАШТУВАННЯ | 12
+4.1 Вебсторінка пристрою | 12
+4.2 Параметри пристрою | 13
+4.3 Енергоспоживання | 14
+4.4 Перезапуск і відновлення початкових значень | 14
+5 ПЕРЕВІРКА РОБОТИ ПРИСТРОЮ | 15
+5.1 Модульні тести | 15
+5.2 Перевірка бізнес-логіки | 15
+5.3 Перевірка функцій налаштування | 16
+ВИСНОВКИ | 18
+ДОДАТОК А Відеозапис | 19
+ДОДАТОК Б UML-діаграми діяльності | 20
+ДОДАТОК В Програмний код бізнес-логіки | 23
+ДОДАТОК Г Програмний код функцій налаштування | 28
+
+ЗАГАЛЬНІ ВІДОМОСТІ
+Мета лабораторної роботи – розробити програмне забезпечення IoT-клієнта системи ReserveWatch, призначеної для моніторингу резервних систем живлення: його бізнес-логіку, функції налаштування та обмін даними із сервером.
+Роботу виконано на основі документа Vision & Scope з лабораторної роботи № 1 та серверної частини з лабораторних робіт № 2 і № 3. IoT-клієнт – це вимірювальний пристрій на мікроконтролері ESP32, який під’єднують між резервним джерелом і навантаженням. Він вимірює напругу, струм і температуру, обчислює спожиту енергію, виявляє відключення електромережі та передає записи на сервер. Роботу пристрою перевірено в симуляторі Wokwi.
+
+1 АРХІТЕКТУРНІ РІШЕННЯ
+
+1.1 Апаратна частина
+Склад пристрою визначено в документі Vision & Scope. Компоненти та виводи ESP32, до яких їх під’єднано, наведено в таблиці 1.1, а схему пристрою в симуляторі – на рисунку 1.1.
+Таблиця 1.1 – Компоненти пристрою
+Компонент | Виводи | Призначення
+ESP32 | – | обчислення, зберігання даних, зв’язок через Wi-Fi
+INA226 із шунтом 0,02 Ом | 21, 22 (I2C) | напруга джерела та струм навантаження до 4 А
+DS18B20 | 4 (1-Wire) | температура поблизу джерела
+Дільник 10 кОм / 15 кОм | 34 (АЦП) | наявність напруги 5 В від адаптера, під’єднаного до електромережі
+Кнопка | 14 | доступ до вебсторінки та повернення початкових налаштувань
+Світлодіод | 2 | стан зв’язку із сервером
+
+[Зображення наведено у PDF-версії звіту]
+Рисунок 1.1 – Схема пристрою в симуляторі Wokwi
+Бібліотека Wokwi не містить давача INA226, тому для нього створено власну модель. Вона відтворює регістри давача та дає змогу під час симуляції змінювати напругу і струм, додавати поодинокі викиди та імітувати обрив шини. Перемикач на схемі подає або вимикає напругу адаптера: логічний рівень 3,3 В замінює вихід дільника.
+
+1.2 Будова програмного забезпечення
+Програмне забезпечення поділено на два рівні. Модулі обчислень, буфера, протоколу та перевірки налаштувань не залежать від плати. Модулі пристрою працюють із давачами, пам’яттю, мережею та кнопкою. Будову програмного забезпечення показано на рисунку 1.2.
+[Зображення наведено у PDF-версії звіту]
+Рисунок 1.2 – Будова програмного забезпечення IoT-клієнта
+Основні архітектурні рішення такі:
+– логіку відокремлено від апаратної частини, тому її перевіряють модульними тестами на комп’ютері без мікроконтролера;
+– вимірювання й передавання виконують окремі завдання FreeRTOS. Вимірювання має вищий пріоритет, тому очікування відповіді сервера його не затримує;
+– спільні дані захищено м’ютексом. На час мережевого обміну його звільняють, щоб не зупиняти вимірювання;
+– кожен запис спочатку потрапляє в енергонезалежну пам’ять і лише потім передається. Перезапуск або втрата зв’язку не призводять до втрати збережених записів;
+– сховище описано абстрактним класом. На пристрої його реалізують файли LittleFS, а в тестах – об’єкт у пам’яті.
+
+1.3 Технології та інструменти
+Вибрані засоби розроблення наведено в таблиці 1.2.
+Таблиця 1.2 – Засоби розроблення
+Засіб | Призначення та причина вибору
+C++17, Arduino-ESP32 | Мова й бібліотеки пристрою, передбачені документом Vision & Scope
+FreeRTOS | Одночасне виконання вимірювань і передавання даних
+LittleFS | Зберігання буфера. Файлова система стійка до раптового вимкнення живлення
+NVS | Зберігання налаштувань у вигляді пар «ключ – значення»
+ArduinoJson | Формування та розбирання повідомлень JSON
+OneWire, DallasTemperature | Обмін із давачем DS18B20
+PlatformIO, Unity | Збирання програми та модульні тести
+Wokwi | Симуляція пристрою з доступом до мережі та локального сервера
+
+Для роботи з INA226 сторонню бібліотеку не використано: пристрою потрібні лише чотири регістри, тому обмін із ними реалізовано окремим класом.
+
+2 ВЗАЄМОДІЯ З КОРИСТУВАЧЕМ І СЕРВЕРОМ
+Функції IoT-клієнта та його взаємодію із зовнішніми учасниками подано UML-діаграмою прецедентів на рисунку 2.1.
+[Зображення наведено у PDF-версії звіту]
+Рисунок 2.1 – UML-діаграма прецедентів IoT-клієнта
+Користувач налаштовує пристрій і переглядає поточні вимірювання на вебсторінці, а також може повернути початкові налаштування кнопкою. Сервер ReserveWatch приймає накопичені записи, а сервер часу NTP надає точний час UTC.
+Пристрій надсилає записи до операції POST /api/v1/measurements/batch, створеної в лабораторній роботі № 2. Серійний номер і ключ передаються в заголовках X-Device-Serial та X-Device-Key. Запит містить ідентифікатор запуску пристрою boot_id та масив вимірювань із порядковими номерами. За цією парою значень сервер розпізнає повторно надіслані записи й не створює дублікатів.
+
+3 БІЗНЕС-ЛОГІКА
+
+3.1 Вимірювання та фільтрування
+Типовий інтервал вимірювання – 500 мс. INA226 сам усереднює 64 перетворення, що зменшує випадковий шум. Поодинокі викиди усуває фільтр Гампеля, який зберігає п’ять останніх значень і порівнює нове значення з їхньою медіаною. Викидом вважається значення, для якого виконується нерівність (3.1):
+|x – m| > 3 · 1,4826 · med|xᵢ – m|							(3.1)
+де x – нове значення, m – медіана вікна, xᵢ – значення у вікні. Множник 1,4826 перетворює медіану відхилень на оцінку стандартного відхилення для нормального розподілу. Медіану обрано замість середнього, бо один викид її майже не змінює.
+Якщо всі значення у вікні майже однакові, правий бік нерівності прямує до нуля. Тому додатково задано найменше допустиме відхилення, яке не дає вважати викидом звичайний шум. Викид замінюється медіаною, а справжня зміна навантаження проходить через фільтр, щойно нові значення становлять більшість вікна. Реалізацію фільтра наведено нижче.
+ 31 float OutlierFilter::apply(float value) {
+ 32     // Для нормального розподілу σ ≈ 1,4826 · MAD.
+ 33     constexpr float SIGMA_PER_MAD = 1.4826f;
+ 34     constexpr float SIGMA_LIMIT = 3.0f;
+ 35 
+ 36     values_[next_] = value;
+ 37     next_ = (next_ + 1) % WINDOW;
+ 38     count_ = std::min(count_ + 1, WINDOW);
+ 39     if (count_ < MIN_COUNT) return value;
+ 40 
+ 41     const float median = medianOf(values_, count_);
+ 42     std::array<float, WINDOW> deviations;
+ 43     std::transform(values_.begin(), values_.end(), deviations.begin(),
+ 44                    [median](float item) { return std::fabs(item - median); });
+ 45     const float sigma = SIGMA_PER_MAD * medianOf(deviations, count_);
+ 46     if (std::fabs(value - median) <= std::max(SIGMA_LIMIT * sigma, noise_floor_)) return value;
+ 47     replaced_++;
+ 48     return median;
+ 49 }
+Після фільтрування застосовується калібрування за формулою (3.2):
+y = k · x + b											(3.2)
+де k – множник, b – поправка. Для напруги та струму вони задаються окремо. Службові значення DS18B20, зокрема 85 °C одразу після ввімкнення, не вважаються вимірюваннями.
+
+3.2 Обчислення енергії та середніх значень
+Вимірювання об’єднуються в записи, типова тривалість яких – 10 с. Енергію E інтервалу обчислено методом трапецій за формулою (3.3), а середню потужність P – за формулою (3.4):
+E = Σ (Pᵢ₋₁ + Pᵢ) / 2 · Δtᵢ									(3.3)
+P = E / Σ Δtᵢ											(3.4)
+де Pᵢ – добуток напруги та струму в момент вимірювання, Δtᵢ – час між сусідніми вимірюваннями. Середню потужність обчислено через енергію, а не як добуток середніх напруги й струму. Завдяки цьому добуток потужності й тривалості запису на сервері дає саме виміряну енергію.
+Час без відповіді давача не зараховується до інтервалу, інакше споживання за цей час було б вигаданим. Сусідні інтервали мають спільне граничне вимірювання, тому енергія між ними не губиться.
+
+3.3 Виявлення відключень і сеансів
+Стан електромережі визначається за напругою на дільнику. Мережа вважається наявною за напруги від 2300 мВ і відсутньою за напруги нижче 1500 мВ. Проміжні значення не змінюють стану, а сама зміна має тривати щонайменше 2 с. Такий гістерезис усуває хибні спрацювання.
+У момент зміни стану поточний запис завершується достроково, щоб він не охоплював час і з мережею, і без неї. Наступний запис триває лише 1 с та передається негайно, тому сервер дізнається про відключення за кілька секунд.
+Сеанс роботи навантаження починається, коли струм сягнув порога 0,1 А і тримався 5 с. Завершується сеанс, коли струм стільки ж часу був меншим за 80 % порога. Для сеансу обчислюються тривалість та енергія. Послідовність обробки вимірювання показано на рисунку Б.1 додатка Б.
+
+3.4 Буфер записів і визначення часу
+Записи зберігаються в кільцевому буфері обсягом 30 600 записів по 24 байти. За типового інтервалу це 85 годин роботи без зв’язку, тоді як вимога становить 72 години. Буфер поділено на 180 файлів-сегментів по 170 записів. Коли місце закінчується, вилучається найстаріший сегмент, а кількість втрачених записів показує вебсторінка.
+Кожен запис має контрольну суму CRC-8, тому пошкоджені дані не передаються. Запис вилучається з буфера лише після відповіді сервера, у якій кількість отриманих записів збігається з кількістю надісланих.
+Без з’єднання з мережею пристрій не знає точного часу, тому запис отримує час від запуску. Після синхронізації через NTP цей час перетворюється на UTC. Якщо пристрій устиг перезапуститися до синхронізації, точний час попереднього запуску встановити неможливо. Тоді його оцінюють за початком наступного запуску, а запис отримує ознаку наближеного часу.
+115     if (!started_utc_s) {
+116         const uint32_t end_utc_s = last == records.rbegin() ? limit_utc_s : (last - 1)->time_s;
+117         started_utc_s = end_utc_s - last->endTimeS();
+118     }
+119     for (Record& record : records) {
+120         if (!record.has(Record::TIME_IS_UPTIME)) continue;
+121         record.time_s += *started_utc_s;
+122         record.set(Record::TIME_IS_UPTIME, false);
+123         record.set(Record::TIME_APPROXIMATE, segment.boot_id != boot_id_);
+124         record.seal();
+125     }
+
+3.5 Передавання на сервер
+Пристрій передає записи пакетами до 60 штук через HTTPS і перевіряє сертифікат сервера. Після помилки він повторює спробу із затримкою, яку визначає формула (3.5):
+t = min(5 · 2ⁿ, 300)										(3.5)
+де t – затримка в секундах, n – кількість попередніх невдалих спроб. Затримка випадково зменшується на величину до 20 %, щоб багато пристроїв не зверталися до сервера одночасно після відновлення його роботи. Реакцію пристрою на відповіді сервера наведено в таблиці 3.1, а послідовність дій – на рисунку Б.2 додатка Б.
+Таблиця 3.1 – Обробка відповідей сервера
+Відповідь | Дії пристрою
+200, усі записи отримано | вилучити записи з буфера та передати наступний пакет
+200, але кількість не збігається | залишити записи та повторити спробу: відповісти міг сторонній вузол
+401 | залишити записи, повідомити про відхилений ключ і повторити спробу
+422 | вилучити пакет: повторення неправильних даних дало б ту саму відповідь і зупинило б чергу
+інший код або помилка з’єднання | залишити записи та повторити спробу
+
+Програмний код обробки вимірювань і буфера записів наведено в додатку В.
+
+4 ФУНКЦІЇ НАЛАШТУВАННЯ
+
+4.1 Вебсторінка пристрою
+Пристрій містить вебсервер, тому для налаштування достатньо браузера в тій самій мережі. Якщо мережу Wi-Fi не задано або вона недоступна понад 2 хвилини, пристрій відкриває власну захищену паролем точку доступу. Вебсторінка має українську й англійську версії, форматує дати й числа за правилами вибраної мови та показує температуру в градусах Цельсія або Фаренгейта. Вигляд сторінки наведено на рисунку 4.1.
+[Зображення наведено у PDF-версії звіту]
+Рисунок 4.1 – Стан пристрою та його налаштування
+Доступ захищено PIN-кодом із восьми цифр, який пристрій випадково створює під час першого запуску та виводить у послідовний порт. Використано дайджест-автентифікацію HTTP, за якої PIN-код не передається відкритим текстом. Запити на зміну приймаються лише з типом даних JSON, що перешкоджає підробленню запитів із сторонніх сайтів. Пароль Wi-Fi та ключ пристрою сторінка не повертає: вона повідомляє лише, що їх збережено.
+
+4.2 Параметри пристрою
+Параметри та їхні допустимі межі наведено в таблиці 4.1.
+Таблиця 4.1 – Параметри налаштування
+Параметр | Типове значення | Допустимі межі
+Мережа та сервер
+Назва мережі Wi-Fi | не задано | до 32 байтів
+Пароль Wi-Fi | не задано | 8–63 символи або порожній
+Адреса API | не задано | лише HTTPS, до 200 символів
+Серійний номер і ключ пристрою | не задано | до 64 та 128 символів
+Сертифікат сервера | не задано | формат PEM, до 3500 символів
+Вимірювання та передавання
+Інтервал вимірювання | 500 мс | 200–1000 мс
+Інтервал запису | 10 с | 5–300 с
+Інтервал передавання | 10 с | 5–300 с
+Струм початку сеансу | 0,1 А | 0,01–4 А
+Час підтвердження сеансу | 5 с | 1–300 с
+Калібрування та енергоспоживання
+Множник напруги, множник струму | 1 | 0,5–2
+Поправка напруги | 0 В | від −5 до 5 В
+Поправка струму | 0 А | від −1 до 1 А
+Вимикати Wi-Fi між передаваннями | ні | так або ні
+
+Пристрій перевіряє всі параметри разом. Якщо хоча б один неправильний, жодної зміни не буде застосовано, а сервер пристрою поверне код 422 з назвами полів. Правильні параметри діють одразу, без перезапуску. Приклад перевірки числових параметрів:
+ 67     require(isBetween<int>(settings.sample_interval_ms, 200, 1000), "sample_interval_ms");
+ 68     require(isBetween<int>(settings.record_interval_s, 5, 300), "record_interval_s");
+ 69     require(isBetween<int>(settings.send_interval_s, 5, 300), "send_interval_s");
+ 70     require(isBetween(settings.session_current_a, 0.01f, 4.0f), "session_current_a");
+ 71     require(isBetween<int>(settings.session_hold_s, 1, 300), "session_hold_s");
+ 72     require(isBetween(calibration.voltage_gain, 0.5f, 2.0f), "voltage_gain");
+ 73     require(isBetween(calibration.voltage_offset_v, -5.0f, 5.0f), "voltage_offset_v");
+ 74     require(isBetween(calibration.current_gain, 0.5f, 2.0f), "current_gain");
+ 75     require(isBetween(calibration.current_offset_a, -1.0f, 1.0f), "current_offset_a");
+Послідовність зміни налаштувань показано на рисунку Б.3 додатка Б, а програмний код – у додатку Г.
+
+4.3 Енергоспоживання
+Найбільше енергії пристрій витрачає на роботу радіомодуля. У режимі економії він вимикає Wi-Fi і вмикає його лише для передавання записів. Вимірювання при цьому триває. Після запуску, запиту до вебсторінки або короткого натискання кнопки Wi-Fi лишається ввімкненим 5 хвилин, щоб користувач міг змінити налаштування.
+
+4.4 Перезапуск і відновлення початкових значень
+Перезапуск виконується кнопкою на вебсторінці. Налаштування та непередані записи при цьому зберігаються. Повернути початкові налаштування можна на вебсторінці або утриманням кнопки пристрою протягом 5 с. У цьому разі стираються параметри, PIN-код і буфер, тому нового власника пристрою не буде пов’язано з даними попереднього.
+
+5 ПЕРЕВІРКА РОБОТИ ПРИСТРОЮ
+
+5.1 Модульні тести
+Логіку пристрою перевіряють 43 модульні тести, які виконуються на комп’ютері. Усі тести завершилися успішно. Їхній поділ за групами наведено в таблиці 5.1.
+Таблиця 5.1 – Модульні тести
+Група | Кількість | Що перевіряється
+Вимірювання | 18 | фільтр, калібрування, енергія, перерви в роботі давача, електромережа, сеанси
+Буфер | 14 | ємність, підтвердження, переповнення, перезапуск, визначення часу, помилки носія
+Протокол і налаштування | 11 | вміст запиту, відповіді сервера, затримки, межі параметрів, приховування секретів
+
+
+5.2 Перевірка бізнес-логіки
+Пристрій у симуляторі під’єднано до сервера з лабораторної роботи № 3 через HTTPS. Для навантаження задано напругу 5 В і струм 2 А, тому очікувана потужність становить 10 Вт. Результати наведено в таблиці 5.2.
+Таблиця 5.2 – Перевірка бізнес-логіки
+Дія | Результат
+Виміряти стале навантаження | запис тривалістю 10,0 с: 5,00 В, 2,000 А, 10,00 Вт; сервер прийняв запис із кодом 200
+Вимкнути напругу адаптера | пристрій передав запис тривалістю 1,0 с, після чого сервер створив відключення. Після повернення напруги сервер завершив його; тривалість – 94 с
+Додати до струму поодинокі викиди | фільтр відкинув 7 викидів, а середній струм у записах залишився в межах 1,999–2,000 А
+Розірвати шину I2C | пристрій повідомив про відсутність відповіді INA226 та продовжив роботу після відновлення шини
+Зменшити струм до нуля | пристрій завершив сеанс: 646 с, 1,793 Вт·год. Розрахунок 10 Вт · 646 с / 3600 дає 1,794 Вт·год
+Зупинити сервер | спроби повторювалися через 4,3, 9,8 та 19,8 с, а записи накопичувалися в буфері
+Запустити сервер | усі 8 накопичених записів передано двома пакетами без втрат і дублікатів
+Надати сертифікат іншого вузла | з’єднання відхилено, записи залишилися в буфері
+Задати неправильний ключ пристрою | сервер відповів кодом 401, записи залишилися в буфері
+
+Нижче наведено повідомлення послідовного порту під час зупинення та відновлення сервера. Вони показують затримку перед наступною спробою та кількість записів у буфері.
+  1 [сервер] записів 1, відповідь -1 connection refused
+  2 [сервер] наступна спроба через 4.3 с
+  3 [зв'язок] сервер недоступний
+  4 [сервер] записів 2, відповідь -1 connection refused
+  5 [сервер] наступна спроба через 9.8 с
+  6 [запис] 10.0 с: 5.00 В, 2.000 А, 10.00 Вт, мережа відсутня, у буфері 3
+  7 [сервер] записів 3, відповідь -1 connection refused
+  8 [сервер] наступна спроба через 19.8 с
+  9 [запис] 10.0 с: 5.00 В, 2.000 А, 10.00 Вт, мережа відсутня, у буфері 4
+ 10 [запис] 10.0 с: 5.00 В, 2.000 А, 10.00 Вт, мережа відсутня, у буфері 5
+ 11 [запис] 10.0 с: 5.00 В, 2.000 А, 10.00 Вт, мережа відсутня, у буфері 6
+ 12 [запис] 2.5 с: 5.00 В, 1.999 А, 9.99 Вт, мережа відсутня, у буфері 7
+ 13 [мережа] напруга відновилася
+ 14 [запис] 1.0 с: 5.00 В, 2.001 А, 10.00 Вт, мережа є, у буфері 8
+ 15 [сервер] записів 5, відповідь 200 {"received":5,"inserted":5,"duplicates":0}
+ 16 [зв'язок] дані передано
+ 17 [сервер] записів 3, відповідь 200 {"received":3,"inserted":3,"duplicates":0}
+
+5.3 Перевірка функцій налаштування
+Результати перевірки функцій налаштування наведено в таблиці 5.3, а реакцію сторінки на неправильні значення – на рисунку 5.1. Хід перевірки показано у відеозаписі, посилання на який наведено в додатку А.
+Таблиця 5.3 – Перевірка функцій налаштування
+Дія | Результат
+Увійти з неправильним PIN-кодом | відповідь із кодом 401
+Задати інтервал запису 1 с і множник напруги 9 | відповідь із кодом 422, неправильні поля позначено, налаштування не змінилися
+Задати калібрування напруги: множник 1,02 і поправку 0,05 В | значення 5,00 В замінено на 5,15 В, що збігається з формулою (3.2)
+Змінити інтервал запису з 10 на 5 с | наступні записи тривають 5,0 с, перезапуск не потрібен
+Увімкнути режим економії | через 5 хвилин Wi-Fi вимкнувся і далі вмикався лише для передавання; вимірювання тривали
+Перезапустити пристрій | налаштування, PIN-код і записи в буфері збереглися, час відновлено
+Повернути початкові налаштування | утримання кнопки 5 с і кнопка на сторінці стерли параметри та буфер; створено новий PIN-код
+Перемкнути мову сторінки | написи, дати, числа та одиниці температури змінилися
+
+[Зображення наведено у PDF-версії звіту]
+Рисунок 5.1 – Повідомлення про неправильні значення параметрів
+
+ВИСНОВКИ
+У лабораторній роботі розроблено програмне забезпечення IoT-клієнта системи ReserveWatch. Пристрій вимірює напругу, струм і температуру, відкидає викиди, обчислює енергію методом трапецій, виявляє відключення електромережі та сеанси роботи навантаження. Записи зберігаються в буфері до 85 годин і передаються на сервер через HTTPS без втрат і дублікатів.
+Користувач може налаштувати мережу, сервер, вимірювання, калібрування та енергоспоживання на вебсторінці українською або англійською мовою, а також перезапустити пристрій чи повернути початкові значення. Функції пристрою подано UML-діаграмою прецедентів, а алгоритми – UML-діаграмами діяльності.
+Правильність роботи підтверджено 43 модульними тестами та перевіркою в симуляторі з реальним сервером. Водночас робота має обмеження: пристрій не перевірено на справжній платі, точність вимірювань і фактичне зменшення енергоспоживання не визначено, а роботу власної точки доступу симулятор перевірити не дає змоги. Вебсторінка пристрою працює через HTTP, тому користуватися нею слід лише в довіреній мережі. Ці питання потрібно розв’язати під час складання фізичного зразка.
+
+ДОДАТОК А
+Відеозапис
+Посилання на відеозапис у YouTube: https://youtu.be/Lr3Ppx5MF4g
+Хронологічний опис відеозапису:
+00:00 Вступ
+00:23 Архітектура програмного забезпечення
+00:53 Схема пристрою
+01:24 Вимірювання та обмін даними із сервером
+02:04 Фільтрування викидів
+02:59 Сеанс роботи та обчислення енергії
+03:49 Виявлення відключення електромережі
+04:39 Робота без зв’язку із сервером
+05:38 Вебсторінка пристрою
+06:09 Перевірка введених значень
+06:33 Калібрування та інтервал запису
+07:26 Перезапуск пристрою
+07:53 Повернення початкових налаштувань
+08:18 Модульні тести
+08:34 Завершення
+
+ДОДАТОК Б
+UML-діаграми діяльності
+[Зображення наведено у PDF-версії звіту]
+Рисунок Б.1 – Обробка вимірювання
+[Зображення наведено у PDF-версії звіту]
+Рисунок Б.2 – Передавання записів на сервер
+[Зображення наведено у PDF-версії звіту]
+Рисунок Б.3 – Зміна налаштувань
+
+ДОДАТОК В
+Програмний код бізнес-логіки
+Повний програмний код IoT-клієнта розміщено в репозиторії GitHub: https://github.com/NureKulykYevhen/ark-pzpi-24-5-kulyk-yevhen/tree/main/Lab4
+В.1 Файл lib/core/src/measurement.cpp
+  1 #include "measurement.h"
+  2 
+  3 #include <algorithm>
+  4 #include <cmath>
+  5 #include <limits>
+  6 
+  7 namespace core {
+  8 
+  9 namespace {
+ 10 
+ 11 constexpr double MS_PER_S = 1000.0;
+ 12 constexpr double SECONDS_PER_HOUR = 3600.0;
+ 13 
+ 14 template <size_t N>
+ 15 float medianOf(std::array<float, N> values, size_t count) {
+ 16     const auto middle = values.begin() + count / 2;
+ 17     std::nth_element(values.begin(), middle, values.begin() + count);
+ 18     return *middle;
+ 19 }
+ 20 
+ 21 /// Округлює значення й утримує його в межах цілого типу.
+ 22 template <typename T>
+ 23 T toInteger(double value) {
+ 24     const double low = std::numeric_limits<T>::min();
+ 25     const double high = std::numeric_limits<T>::max();
+ 26     return static_cast<T>(std::lround(std::clamp(value, low, high)));
+ 27 }
+ 28 
+ 29 }  // namespace
+ 30 
+ 31 float OutlierFilter::apply(float value) {
+ 32     // Для нормального розподілу σ ≈ 1,4826 · MAD.
+ 33     constexpr float SIGMA_PER_MAD = 1.4826f;
+ 34     constexpr float SIGMA_LIMIT = 3.0f;
+ 35 
+ 36     values_[next_] = value;
+ 37     next_ = (next_ + 1) % WINDOW;
+ 38     count_ = std::min(count_ + 1, WINDOW);
+ 39     if (count_ < MIN_COUNT) return value;
+ 40 
+ 41     const float median = medianOf(values_, count_);
+ 42     std::array<float, WINDOW> deviations;
+ 43     std::transform(values_.begin(), values_.end(), deviations.begin(),
+ 44                    [median](float item) { return std::fabs(item - median); });
+ 45     const float sigma = SIGMA_PER_MAD * medianOf(deviations, count_);
+ 46     if (std::fabs(value - median) <= std::max(SIGMA_LIMIT * sigma, noise_floor_)) return value;
+ 47     replaced_++;
+ 48     return median;
+ 49 }
+ 50 
+ 51 float calibrate(float raw, float gain, float offset) { return raw * gain + offset; }
+ 52 
+ 53 std::optional<float> checkTemperature(float value) {
+ 54     // Давач повертає 85 °C, якщо після ввімкнення живлення ще не вимірював.
+ 55     constexpr float POWER_ON_C = 85.0f;
+ 56     constexpr float MIN_C = -55.0f;
+ 57     constexpr float MAX_C = 125.0f;
+ 58     if (!(value >= MIN_C && value <= MAX_C) || value == POWER_ON_C) return std::nullopt;
+ 59     return value;
+ 60 }
+ 61 
+ 62 bool MainsDetector::update(int divider_mv, uint64_t uptime_ms) {
+ 63     if (!is_known_) {
+ 64         is_known_ = true;
+ 65         is_present_ = divider_mv >= ON_MV;
+ 66         return false;
+ 67     }
+ 68     const bool is_changed = is_present_ ? divider_mv < OFF_MV : divider_mv >= ON_MV;
+ 69     if (!is_changed) {
+ 70         changing_since_ms_.reset();
+ 71         return false;
+ 72     }
+ 73     if (!changing_since_ms_) changing_since_ms_ = uptime_ms;
+ 74     if (uptime_ms - *changing_since_ms_ < HOLD_MS) return false;
+ 75     is_present_ = !is_present_;
+ 76     changing_since_ms_.reset();
+ 77     return true;
+ 78 }
+ 79 
+ 80 void IntervalAggregator::add(const Sample& sample) {
+ 81     last_energy_ws_ = 0;
+ 82     if (previous_) {
+ 83         const uint64_t gap_ms = sample.uptime_ms - previous_->uptime_ms;
+ 84         if (gap_ms <= max_gap_ms_) {
+ 85             const double half_s = gap_ms / MS_PER_S / 2;
+ 86             last_energy_ws_ = (previous_->powerW() + sample.powerW()) * half_s;
+ 87             energy_ws_ += last_energy_ws_;
+ 88             voltage_ms_ += (previous_->voltage_v + sample.voltage_v) * gap_ms / 2.0;
+ 89             current_ms_ += (previous_->current_a + sample.current_a) * gap_ms / 2.0;
+ 90             covered_ms_ += gap_ms;
+ 91         } else if (covered_ms_ == 0) {
+ 92             started_ms_ = sample.uptime_ms;
+ 93         }
+ 94     } else if (covered_ms_ == 0) {
+ 95         started_ms_ = sample.uptime_ms;
+ 96     }
+ 97     if (sample.temperature_c) {
+ 98         temperature_sum_ += *sample.temperature_c;
+ 99         temperature_count_++;
+100     }
+101     previous_ = sample;
+102 }
+103 
+104 std::optional<Record> IntervalAggregator::finish() {
+105     constexpr uint32_t MIN_COVERED_MS = 100;
+106     if (!previous_ || covered_ms_ < MIN_COVERED_MS) return std::nullopt;
+107 
+108     Record record;
+109     record.time_s = static_cast<uint32_t>(started_ms_ / 1000);
+110     record.duration_ds = toInteger<uint16_t>(covered_ms_ / 100.0);
+111     record.voltage_mv = toInteger<uint16_t>(voltage_ms_ / covered_ms_ * 1000);
+112     record.current_ma = toInteger<int16_t>(current_ms_ / covered_ms_ * 1000);
+113     // Середня потужність зберігає енергію інтервалу: P · t = E.
+114     record.power_mw = toInteger<int32_t>(energy_ws_ * MS_PER_S / covered_ms_ * 1000);
+115     if (temperature_count_ > 0) {
+116         record.temperature_centi =
+117             toInteger<int16_t>(temperature_sum_ / temperature_count_ * 100);
+118     }
+119     clear();
+120     return record;
+121 }
+122 
+123 void IntervalAggregator::clear() {
+124     started_ms_ = previous_->uptime_ms;
+125     covered_ms_ = 0;
+126     voltage_ms_ = current_ms_ = energy_ws_ = 0;
+127     temperature_sum_ = 0;
+128     temperature_count_ = 0;
+129 }
+130 
+131 SessionDetector::Change SessionDetector::update(const Sample& sample, double energy_ws,
+132                                                 float threshold_a, uint32_t hold_ms) {
+133     const bool is_loaded = is_active_ ? sample.current_a >= threshold_a * STOP_RATIO
+134                                       : sample.current_a >= threshold_a;
+135     if (is_loaded == is_active_) {
+136         if (is_active_) {
+137             energy_ws_ += pending_ws_ + energy_ws;
+138             ended_ms_ = sample.uptime_ms;
+139         }
+140         pending_ws_ = 0;
+141         changing_since_ms_.reset();
+142         return Change::NONE;
+143     }
+144 
+145     if (changing_since_ms_) {
+146         pending_ws_ += energy_ws;
+147     } else {
+148         changing_since_ms_ = sample.uptime_ms;
+149     }
+150     if (sample.uptime_ms - *changing_since_ms_ < hold_ms) return Change::NONE;
+151 
+152     const uint64_t changed_ms = *changing_since_ms_;
+153     const double pending_ws = pending_ws_;
+154     changing_since_ms_.reset();
+155     pending_ws_ = 0;
+156     is_active_ = !is_active_;
+157     if (!is_active_) {
+158         ended_ms_ = changed_ms;
+159         return Change::FINISHED;
+160     }
+161     started_ms_ = changed_ms;
+162     ended_ms_ = sample.uptime_ms;
+163     energy_ws_ = pending_ws;
+164     return Change::STARTED;
+165 }
+166 
+167 double SessionDetector::energyWh() const { return energy_ws_ / SECONDS_PER_HOUR; }
+168 
+169 uint32_t SessionDetector::durationS() const {
+170     return static_cast<uint32_t>((ended_ms_ - started_ms_) / 1000);
+171 }
+172 
+173 }  // namespace core
+В.2 Файл lib/core/src/record_queue.cpp
+  1 #include "record_queue.h"
+  2 
+  3 #include <algorithm>
+  4 
+  5 namespace core {
+  6 
+  7 void RecordQueue::begin() {
+  8     for (uint32_t id : storage_.list()) {
+  9         next_id_ = id + 1;
+ 10         Segment segment;
+ 11         if (!storage_.load(id, segment) || segment.records.empty()) {
+ 12             storage_.remove(id);
+ 13             continue;
+ 14         }
+ 15         segments_.push_back({id, segment.records.size(), 0});
+ 16         size_ += segment.records.size();
+ 17     }
+ 18 }
+ 19 
+ 20 bool RecordQueue::push(Record record) {
+ 21     record.sequence_no = next_sequence_no_++;
+ 22     record.seal();
+ 23     if (is_open_ && !segments_.empty() && segments_.back().size < RECORDS_PER_SEGMENT) {
+ 24         if (!storage_.append(segments_.back().id, record)) {
+ 25             lost_++;
+ 26             return false;
+ 27         }
+ 28         segments_.back().size++;
+ 29         size_++;
+ 30         return true;
+ 31     }
+ 32     return startSegment(record);
+ 33 }
+ 34 
+ 35 bool RecordQueue::startSegment(const Record& record) {
+ 36     if (segments_.size() >= max_segments_) dropOldest();
+ 37     if (!storage_.save(next_id_, {boot_id_, {record}})) {
+ 38         lost_++;
+ 39         return false;
+ 40     }
+ 41     segments_.push_back({next_id_++, 1, 0});
+ 42     size_++;
+ 43     is_open_ = true;
+ 44     return true;
+ 45 }
+ 46 
+ 47 Batch RecordQueue::peek(size_t limit) {
+ 48     while (!segments_.empty()) {
+ 49         const SegmentInfo& front = segments_.front();
+ 50         Segment segment;
+ 51         if (!storage_.load(front.id, segment) || segment.records.size() <= front.confirmed) {
+ 52             // Пошкоджений сегмент не повинен зупиняти передавання решти.
+ 53             dropOldest();
+ 54             continue;
+ 55         }
+ 56         Batch batch{front.id, segment.boot_id, {}};
+ 57         for (size_t i = front.confirmed; i < segment.records.size(); i++) {
+ 58             const Record& record = segment.records[i];
+ 59             if (batch.records.size() == limit || record.has(Record::TIME_IS_UPTIME)) break;
+ 60             batch.records.push_back(record);
+ 61         }
+ 62         return batch;
+ 63     }
+ 64     return {};
+ 65 }
+ 66 
+ 67 void RecordQueue::confirm(const Batch& batch) {
+ 68     // Доки тривав обмін, переповнений буфер міг вилучити цей сегмент.
+ 69     if (segments_.empty() || segments_.front().id != batch.segment_id) return;
+ 70     SegmentInfo& front = segments_.front();
+ 71     const size_t count = std::min(batch.records.size(), front.size - front.confirmed);
+ 72     front.confirmed += count;
+ 73     size_ -= count;
+ 74     if (front.confirmed == front.size) removeFront();
+ 75 }
+ 76 
+ 77 void RecordQueue::dropOldest() {
+ 78     const size_t unconfirmed = segments_.front().size - segments_.front().confirmed;
+ 79     lost_ += unconfirmed;
+ 80     size_ -= unconfirmed;
+ 81     removeFront();
+ 82 }
+ 83 
+ 84 void RecordQueue::removeFront() {
+ 85     storage_.remove(segments_.front().id);
+ 86     segments_.erase(segments_.begin());
+ 87     if (segments_.empty()) is_open_ = false;
+ 88 }
+ 89 
+ 90 void RecordQueue::resolveTimes(uint32_t boot_started_utc_s) {
+ 91     BootId boot_id = boot_id_;
+ 92     std::optional<uint32_t> started_utc_s = boot_started_utc_s;
+ 93     // Від найновішого сегмента до найстарішого: попередній запуск
+ 94     // завершився не пізніше, ніж почався наступний.
+ 95     uint32_t limit_utc_s = boot_started_utc_s;
+ 96     for (auto info = segments_.rbegin(); info != segments_.rend(); ++info) {
+ 97         Segment segment;
+ 98         if (!storage_.load(info->id, segment) || segment.records.empty()) continue;
+ 99         if (segment.boot_id != boot_id) {
+100             boot_id = segment.boot_id;
+101             started_utc_s.reset();
+102         }
+103         if (resolveSegment(segment, started_utc_s, limit_utc_s)) storage_.save(info->id, segment);
+104         limit_utc_s = std::min(limit_utc_s, segment.records.front().time_s);
+105     }
+106 }
+107 
+108 bool RecordQueue::resolveSegment(Segment& segment, std::optional<uint32_t>& started_utc_s,
+109                                  uint32_t limit_utc_s) const {
+110     std::vector<Record>& records = segment.records;
+111     const auto last = std::find_if(records.rbegin(), records.rend(), [](const Record& record) {
+112         return record.has(Record::TIME_IS_UPTIME);
+113     });
+114     if (last == records.rend()) return false;
+115     if (!started_utc_s) {
+116         const uint32_t end_utc_s = last == records.rbegin() ? limit_utc_s : (last - 1)->time_s;
+117         started_utc_s = end_utc_s - last->endTimeS();
+118     }
+119     for (Record& record : records) {
+120         if (!record.has(Record::TIME_IS_UPTIME)) continue;
+121         record.time_s += *started_utc_s;
+122         record.set(Record::TIME_IS_UPTIME, false);
+123         record.set(Record::TIME_APPROXIMATE, segment.boot_id != boot_id_);
+124         record.seal();
+125     }
+126     return true;
+127 }
+128 
+129 }  // namespace core
+В.3 Фрагмент файлу src/uplink.cpp
+149 void Uplink::sendQueue() {
+150     next_send_ms_ = board::uptimeMs() + settings_.send_interval_s * 1000u;
+151     while (true) {
+152         core::Batch batch;
+153         {
+154             StateLock lock(state_.mutex);
+155             // Змінені налаштування застосовуються перед наступним пакетом.
+156             if (settings_version_ != state_.settings_version) return;
+157             batch = state_.queue.peek(MAX_BATCH_RECORDS);
+158         }
+159         if (batch.records.empty()) return;
+160         const core::SendResult result = sendBatch(batch);
+161         handleResult(result, batch);
+162         if (result != core::SendResult::CONFIRMED && result != core::SendResult::REJECTED) return;
+163     }
+164 }
+165 
+166 core::SendResult Uplink::sendBatch(const core::Batch& batch) {
+167     const core::ServerAddress address = core::parseServerUrl(settings_.server_url);
+168     const std::string path = address.base_path + "/measurements/batch";
+169     http_.setReuse(true);
+170     http_.setConnectTimeout(SERVER_TIMEOUT_MS);
+171     http_.setTimeout(SERVER_TIMEOUT_MS);
+172     constexpr bool USE_HTTPS = true;
+173     if (!http_.begin(client_, address.host.c_str(), address.port, path.c_str(), USE_HTTPS)) {
+174         return core::SendResult::FAILED;
+175     }
+176     http_.addHeader("Content-Type", "application/json");
+177     http_.addHeader("X-Device-Serial", settings_.serial_number.c_str());
+178     http_.addHeader("X-Device-Key", settings_.device_key.c_str());
+179     const std::string body = core::buildBatch(batch);
+180     const int status = http_.POST(reinterpret_cast<uint8_t*>(const_cast<char*>(body.data())),
+181                                   body.size());
+182     const String response = status > 0 ? http_.getString() : String();
+183     http_.end();
+184     Serial.printf("[сервер] записів %u, відповідь %d %s\r\n",
+185                   static_cast<unsigned>(batch.records.size()), status,
+186                   status > 0 ? response.c_str() : HTTPClient::errorToString(status).c_str());
+187     if (status < 0) {
+188         char reason[100];
+189         if (client_.lastError(reason, sizeof(reason)) != 0) {
+190             Serial.printf("[TLS] %s\r\n", reason);
+191         }
+192     }
+193     return core::classifyResponse(status, response.c_str(), batch.records.size());
+194 }
+195 
+196 void Uplink::handleResult(core::SendResult result, const core::Batch& batch) {
+197     switch (result) {
+198         case core::SendResult::CONFIRMED: {
+199             StateLock lock(state_.mutex);
+200             state_.queue.confirm(batch);
+201             state_.last_sent_utc_s = time(nullptr);
+202             break;
+203         }
+204         case core::SendResult::REJECTED: {
+205             // Повторення дало б ту саму відповідь і назавжди зупинило б чергу.
+206             StateLock lock(state_.mutex);
+207             state_.queue.confirm(batch);
+208             break;
+209         }
+210         case core::SendResult::UNAUTHORIZED:
+211         case core::SendResult::FAILED: {
+212             const uint32_t delay_ms = retry_.nextDelayMs(esp_random());
+213             next_send_ms_ = board::uptimeMs() + delay_ms;
+214             is_retrying_ = true;
+215             Serial.printf("[сервер] наступна спроба через %.1f с\r\n", delay_ms / 1000.0);
+216             setLink(result == core::SendResult::FAILED ? LinkStatus::SERVER_UNAVAILABLE
+217                                                        : LinkStatus::KEY_REJECTED);
+218             return;
+219         }
+220     }
+221     retry_.reset();
+222     is_retrying_ = false;
+223     setLink(result == core::SendResult::CONFIRMED ? LinkStatus::ONLINE
+224                                                   : LinkStatus::DATA_REJECTED);
+225 }
+
+ДОДАТОК Г
+Програмний код функцій налаштування
+Г.1 Файл lib/core/src/settings.cpp
+  1 #include "settings.h"
+  2 
+  3 #include <cmath>
+  4 
+  5 namespace core {
+  6 
+  7 namespace {
+  8 
+  9 constexpr size_t MAX_SSID_LENGTH = 32;
+ 10 constexpr size_t MIN_WIFI_PASSWORD_LENGTH = 8;
+ 11 constexpr size_t MAX_WIFI_PASSWORD_LENGTH = 63;
+ 12 constexpr size_t MAX_URL_LENGTH = 200;
+ 13 constexpr size_t MAX_SERIAL_LENGTH = 64;
+ 14 constexpr size_t MAX_KEY_LENGTH = 128;
+ 15 constexpr size_t MAX_CERTIFICATE_LENGTH = 3500;
+ 16 
+ 17 /// Порівняння з NaN хибне, тому нечислові значення також відхиляються.
+ 18 template <typename T>
+ 19 bool isBetween(T value, T low, T high) {
+ 20     return value >= low && value <= high;
+ 21 }
+ 22 
+ 23 /// Значення потрапляють у заголовки HTTP, тому дозволено лише видимі символи ASCII.
+ 24 bool isHeaderSafe(const std::string& value) {
+ 25     for (unsigned char symbol : value) {
+ 26         if (symbol <= ' ' || symbol > '~') return false;
+ 27     }
+ 28     return true;
+ 29 }
+ 30 
+ 31 bool isValidUrl(const std::string& url) {
+ 32     const std::string scheme = "https://";
+ 33     return url.size() > scheme.size() && url.size() <= MAX_URL_LENGTH &&
+ 34            url.compare(0, scheme.size(), scheme) == 0 && url[scheme.size()] != '/' &&
+ 35            isHeaderSafe(url);
+ 36 }
+ 37 
+ 38 bool isValidPassword(const std::string& password) {
+ 39     return password.empty() ||
+ 40            isBetween(password.size(), MIN_WIFI_PASSWORD_LENGTH, MAX_WIFI_PASSWORD_LENGTH);
+ 41 }
+ 42 
+ 43 bool isValidCertificate(const std::string& pem) {
+ 44     return pem.empty() || (pem.size() <= MAX_CERTIFICATE_LENGTH &&
+ 45                            pem.find("-----BEGIN CERTIFICATE-----") != std::string::npos &&
+ 46                            pem.find("-----END CERTIFICATE-----") != std::string::npos);
+ 47 }
+ 48 
+ 49 }  // namespace
+ 50 
+ 51 std::vector<std::string> validate(const Settings& settings) {
+ 52     std::vector<std::string> errors;
+ 53     const auto require = [&errors](bool is_valid, const char* field) {
+ 54         if (!is_valid) errors.emplace_back(field);
+ 55     };
+ 56     const Calibration& calibration = settings.calibration;
+ 57 
+ 58     require(settings.wifi_ssid.size() <= MAX_SSID_LENGTH, "wifi_ssid");
+ 59     require(isValidPassword(settings.wifi_password), "wifi_password");
+ 60     require(settings.server_url.empty() || isValidUrl(settings.server_url), "server_url");
+ 61     require(settings.serial_number.size() <= MAX_SERIAL_LENGTH &&
+ 62                 isHeaderSafe(settings.serial_number),
+ 63             "serial_number");
+ 64     require(settings.device_key.size() <= MAX_KEY_LENGTH && isHeaderSafe(settings.device_key),
+ 65             "device_key");
+ 66     require(isValidCertificate(settings.certificate_pem), "certificate_pem");
+ 67     require(isBetween<int>(settings.sample_interval_ms, 200, 1000), "sample_interval_ms");
+ 68     require(isBetween<int>(settings.record_interval_s, 5, 300), "record_interval_s");
+ 69     require(isBetween<int>(settings.send_interval_s, 5, 300), "send_interval_s");
+ 70     require(isBetween(settings.session_current_a, 0.01f, 4.0f), "session_current_a");
+ 71     require(isBetween<int>(settings.session_hold_s, 1, 300), "session_hold_s");
+ 72     require(isBetween(calibration.voltage_gain, 0.5f, 2.0f), "voltage_gain");
+ 73     require(isBetween(calibration.voltage_offset_v, -5.0f, 5.0f), "voltage_offset_v");
+ 74     require(isBetween(calibration.current_gain, 0.5f, 2.0f), "current_gain");
+ 75     require(isBetween(calibration.current_offset_a, -1.0f, 1.0f), "current_offset_a");
+ 76     return errors;
+ 77 }
+ 78 
+ 79 }  // namespace core
+Г.2 Файл src/settings_store.cpp
+  1 #include "settings_store.h"
+  2 
+  3 #include <Preferences.h>
+  4 
+  5 #ifndef DEFAULT_WIFI_SSID
+  6 #define DEFAULT_WIFI_SSID ""
+  7 #endif
+  8 
+  9 namespace {
+ 10 
+ 11 constexpr const char* NAMESPACE = "reservewatch";
+ 12 constexpr bool READ_WRITE = false;
+ 13 
+ 14 /// Викликає action(ключ, поле) для кожного параметра. Ключ NVS – до 15 символів.
+ 15 template <typename SettingsT, typename Action>
+ 16 void forEachField(SettingsT& settings, Action action) {
+ 17     action("wifi_ssid", settings.wifi_ssid);
+ 18     action("wifi_password", settings.wifi_password);
+ 19     action("server_url", settings.server_url);
+ 20     action("serial_number", settings.serial_number);
+ 21     action("device_key", settings.device_key);
+ 22     action("certificate", settings.certificate_pem);
+ 23     action("sample_ms", settings.sample_interval_ms);
+ 24     action("record_s", settings.record_interval_s);
+ 25     action("send_s", settings.send_interval_s);
+ 26     action("session_a", settings.session_current_a);
+ 27     action("session_hold_s", settings.session_hold_s);
+ 28     action("voltage_gain", settings.calibration.voltage_gain);
+ 29     action("voltage_offset", settings.calibration.voltage_offset_v);
+ 30     action("current_gain", settings.calibration.current_gain);
+ 31     action("current_offset", settings.calibration.current_offset_a);
+ 32     action("power_saving", settings.power_saving);
+ 33 }
+ 34 
+ 35 struct Reader {
+ 36     Preferences& preferences;
+ 37 
+ 38     void operator()(const char* key, std::string& value) const {
+ 39         value = preferences.getString(key, value.c_str()).c_str();
+ 40     }
+ 41     void operator()(const char* key, uint16_t& value) const {
+ 42         value = preferences.getUShort(key, value);
+ 43     }
+ 44     void operator()(const char* key, float& value) const {
+ 45         value = preferences.getFloat(key, value);
+ 46     }
+ 47     void operator()(const char* key, bool& value) const {
+ 48         value = preferences.getBool(key, value);
+ 49     }
+ 50 };
+ 51 
+ 52 struct Writer {
+ 53     Preferences& preferences;
+ 54     bool& is_successful;
+ 55 
+ 56     void operator()(const char* key, const std::string& value) const {
+ 57         // Для порожнього рядка бібліотека повертає 0 навіть після успішного запису.
+ 58         is_successful &= preferences.putString(key, value.c_str()) == value.size();
+ 59     }
+ 60     void operator()(const char* key, uint16_t value) const {
+ 61         is_successful &= preferences.putUShort(key, value) > 0;
+ 62     }
+ 63     void operator()(const char* key, float value) const {
+ 64         is_successful &= preferences.putFloat(key, value) > 0;
+ 65     }
+ 66     void operator()(const char* key, bool value) const {
+ 67         is_successful &= preferences.putBool(key, value) > 0;
+ 68     }
+ 69 };
+ 70 
+ 71 }  // namespace
+ 72 
+ 73 core::Settings SettingsStore::load() {
+ 74     core::Settings settings;
+ 75     settings.wifi_ssid = DEFAULT_WIFI_SSID;
+ 76     Preferences preferences;
+ 77     if (preferences.begin(NAMESPACE, READ_WRITE)) {
+ 78         const Reader read{preferences};
+ 79         forEachField(settings, [&](const char* key, auto& value) {
+ 80             if (preferences.isKey(key)) read(key, value);
+ 81         });
+ 82         preferences.end();
+ 83     }
+ 84     return settings;
+ 85 }
+ 86 
+ 87 bool SettingsStore::save(const core::Settings& settings) {
+ 88     Preferences preferences;
+ 89     if (!preferences.begin(NAMESPACE, READ_WRITE)) return false;
+ 90     bool is_successful = true;
+ 91     forEachField(settings, Writer{preferences, is_successful});
+ 92     preferences.end();
+ 93     return is_successful;
+ 94 }
+ 95 
+ 96 String SettingsStore::loadPin() {
+ 97     constexpr const char* KEY = "pin";
+ 98     constexpr uint32_t PIN_RANGE = 100000000;
+ 99     Preferences preferences;
+100     preferences.begin(NAMESPACE, READ_WRITE);
+101     String pin;
+102     if (preferences.isKey(KEY)) {
+103         pin = preferences.getString(KEY);
+104     } else {
+105         char digits[9];
+106         snprintf(digits, sizeof(digits), "%08u", static_cast<unsigned>(esp_random() % PIN_RANGE));
+107         pin = digits;
+108         preferences.putString(KEY, pin);
+109     }
+110     preferences.end();
+111     return pin;
+112 }
+113 
+114 void SettingsStore::clear() {
+115     Preferences preferences;
+116     preferences.begin(NAMESPACE, READ_WRITE);
+117     preferences.clear();
+118     preferences.end();
+119 }
+Г.3 Фрагмент файлу src/uplink.cpp
+ 98 void Uplink::connectWifi() {
+ 99     is_wifi_on_ = true;
+100     is_connected_ = false;
+101     wifi_started_ms_ = board::uptimeMs();
+102     WiFi.disconnect();
+103     if (settings_.wifi_ssid.empty()) return;
+104     Serial.printf("[Wi-Fi] під'єднання до %s\r\n", settings_.wifi_ssid.c_str());
+105     WiFi.setAutoReconnect(true);
+106     WiFi.begin(settings_.wifi_ssid.c_str(), settings_.wifi_password.c_str());
+107 }
+108 
+109 void Uplink::startAccessPoint() {
+110     is_access_point_on_ = true;
+111     const String name = "ReserveWatch-" + WiFi.macAddress().substring(12);
+112     WiFi.softAP(name.c_str(), access_point_password_.c_str());
+113     Serial.printf("[Wi-Fi] точка доступу %s, сторінка http://%s\r\n", name.c_str(),
+114                   WiFi.softAPIP().toString().c_str());
+115 }
+Г.4 Фрагмент файлу src/web_portal.cpp
+118 void WebPortal::updateSettings() {
+119     core::Settings settings;
+120     {
+121         StateLock lock(state_.mutex);
+122         settings = state_.settings;
+123     }
+124     if (!core::applySettingsJson(server_.arg("plain").c_str(), settings)) {
+125         respond(400, R"({"error":"invalid_json"})");
+126         return;
+127     }
+128     const std::vector<std::string> errors = core::validate(settings);
+129     if (!errors.empty()) {
+130         JsonDocument document;
+131         document["error"] = "invalid_fields";
+132         for (const std::string& field : errors) document["fields"].add(field);
+133         String json;
+134         serializeJson(document, json);
+135         respond(422, json);
+136         return;
+137     }
+138     if (!store_.save(settings)) {
+139         respond(500, R"({"error":"storage_failure"})");
+140         return;
+141     }
+142     {
+143         StateLock lock(state_.mutex);
+144         state_.settings = settings;
+145         state_.settings_version++;
+146     }
+147     Serial.println("[налаштування] збережено");
+148     sendSettings();
+149 }
+150 
+151 void WebPortal::requestSend() {
+152     {
+153         StateLock lock(state_.mutex);
+154         state_.is_send_requested = true;
+155     }
+156     respond(202, "{}");
+157 }
+158 
+159 void WebPortal::restart() {
+160     respond(202, "{}");
+161     Serial.println("[пристрій] перезапуск");
+162     delay(RESTART_DELAY_MS);
+163     ESP.restart();
+164 }
+165 
+166 void WebPortal::resetToFactory() {
+167     respond(202, "{}");
+168     delay(RESTART_DELAY_MS);
+169     factoryReset(state_, store_);
+170 }
+171 
+172 void factoryReset(DeviceState& state, SettingsStore& store) {
+173     Serial.println("[пристрій] повернення до початкових налаштувань");
+174     // М'ютекс не звільняється: до перезапуску ніхто не повинен писати у стерту пам'ять.
+175     state.mutex.lock();
+176     store.clear();
+177     state.files.format();
+178     ESP.restart();
+179     while (true) delay(1000);
+180 }
