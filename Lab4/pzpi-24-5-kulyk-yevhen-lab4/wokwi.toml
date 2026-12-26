@@ -1,0 +1,15 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/wokwi/merged.bin"
+elf = ".pio/build/wokwi/firmware.elf"
+# Порт для читання повідомлень пристрою іншими програмами.
+rfc2217ServerPort = 4000
+
+[[chip]]
+name = "ina226"
+binary = "chips/ina226.chip.wasm"
+
+# Вебсторінка пристрою: http://localhost:8180
+[[net.forward]]
+from = "localhost:8180"
+to = "target:80"

@@ -1,0 +1,6 @@
+.pio/
+*.wasm
+*.o
+wokwi-api.h
+demo/server.crt
+.vscode/

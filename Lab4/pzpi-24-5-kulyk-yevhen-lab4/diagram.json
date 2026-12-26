@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "author": "Kulyk Yevhen",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {
+        "flashSize": "4"
+      }
+    },
+    {
+      "type": "chip-ina226",
+      "id": "ina226",
+      "top": -10,
+      "left": 220,
+      "attrs": {
+        "voltage": "5",
+        "current": "2"
+      }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "thermometer",
+      "top": 75,
+      "left": 300,
+      "attrs": {
+        "temperature": "24"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "pullup",
+      "top": 100,
+      "left": 220,
+      "attrs": {
+        "value": "4700"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "mains",
+      "top": 35,
+      "left": -140,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "reset",
+      "top": 112,
+      "left": -170,
+      "attrs": {
+        "color": "red",
+        "label": "Reset"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led",
+      "top": 170,
+      "left": 230,
+      "attrs": {
+        "color": "green"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "led_resistor",
+      "top": 205,
+      "left": 140,
+      "attrs": {
+        "value": "220"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "ina226:VCC",
+      "esp:3V3",
+      "red",
+      [
+        "h-20",
+        "v-40",
+        "h-215"
+      ]
+    ],
+    [
+      "ina226:GND",
+      "esp:GND.2",
+      "black",
+      [
+        "h-30"
+      ]
+    ],
+    [
+      "ina226:SDA",
+      "esp:21",
+      "green",
+      [
+        "h15",
+        "v50"
+      ]
+    ],
+    [
+      "ina226:SCL",
+      "esp:22",
+      "blue",
+      [
+        "h25",
+        "v35"
+      ]
+    ],
+    [
+      "thermometer:GND",
+      "esp:GND.3",
+      "black",
+      [
+        "v12",
+        "h-150"
+      ]
+    ],
+    [
+      "thermometer:DQ",
+      "esp:4",
+      "gold",
+      [
+        "v0"
+      ]
+    ],
+    [
+      "thermometer:VCC",
+      "esp:3V3",
+      "red",
+      [
+        "v15",
+        "h45",
+        "v-171",
+        "h-385"
+      ]
+    ],
+    [
+      "pullup:2",
+      "thermometer:VCC",
+      "red",
+      [
+        "v0"
+      ]
+    ],
+    [
+      "pullup:1",
+      "esp:4",
+      "gold",
+      [
+        "v0"
+      ]
+    ],
+    [
+      "mains:1",
+      "esp:3V3",
+      "red",
+      [
+        "v15",
+        "h-30",
+        "v-65",
+        "h150"
+      ]
+    ],
+    [
+      "mains:2",
+      "esp:34",
+      "orange",
+      [
+        "v20",
+        "h40"
+      ]
+    ],
+    [
+      "mains:3",
+      "esp:GND.1",
+      "black",
+      [
+        "v0"
+      ]
+    ],
+    [
+      "reset:1.r",
+      "esp:14",
+      "violet",
+      [
+        "h20"
+      ]
+    ],
+    [
+      "reset:2.r",
+      "esp:GND.1",
+      "black",
+      [
+        "h20"
+      ]
+    ],
+    [
+      "led:A",
+      "led_resistor:2",
+      "green",
+      [
+        "v0"
+      ]
+    ],
+    [
+      "led_resistor:1",
+      "esp:2",
+      "green",
+      [
+        "h-10"
+      ]
+    ],
+    [
+      "led:C",
+      "esp:GND.3",
+      "black",
+      [
+        "v0"
+      ]
+    ]
+  ],
+  "dependencies": {}
+}

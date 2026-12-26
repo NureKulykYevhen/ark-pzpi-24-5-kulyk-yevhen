@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReserveWatch</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --line: #8886; --accent: #1f6f5c; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  h1 { font-size: 24px; margin: 0; }
+  h2 { font-size: 18px; margin: 28px 0 10px; }
+  dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 1px 20px; margin: 0; }
+  dl div { padding: 7px 0; border-bottom: 1px solid var(--line); }
+  dt { font-size: 13px; opacity: .75; }
+  dd { margin: 0; font-size: 18px; font-variant-numeric: tabular-nums; }
+  fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 14px; padding: 10px 0 0;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px 20px; }
+  legend { font-weight: 600; padding-right: 8px; }
+  label { display: block; font-size: 14px; }
+  label.wide { grid-column: 1 / -1; }
+  label.check { display: flex; gap: 8px; align-items: center; }
+  input:not([type=checkbox]), textarea { width: 100%; font: inherit; padding: 7px 9px; margin-top: 3px;
+    border: 1px solid var(--line); border-radius: 6px; background: Field; color: FieldText; }
+  textarea { height: 90px; font: 12px/1.3 monospace; }
+  [aria-invalid=true] { border-color: #c0392b !important; outline: 1px solid #c0392b; }
+  button { font: inherit; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px;
+    background: none; color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: #c0392b; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #message { min-height: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ReserveWatch</h1>
+  <button id="language" type="button"></button>
+</header>
+
+<h2 data-text="state"></h2>
+<dl id="status"></dl>
+
+<h2 data-text="settings"></h2>
+<form id="form" novalidate>
+  <fieldset>
+    <legend>Wi-Fi</legend>
+    <label><span data-text="wifi_ssid"></span><input name="wifi_ssid" autocomplete="off"></label>
+    <label><span data-text="wifi_password"></span><input name="wifi_password" type="password" autocomplete="new-password" data-secret="has_wifi_password"></label>
+    <label class="check"><input name="power_saving" type="checkbox"><span data-text="power_saving"></span></label>
+  </fieldset>
+  <fieldset>
+    <legend data-text="server"></legend>
+    <label class="wide"><span data-text="server_url"></span><input name="server_url" type="url" placeholder="https://"></label>
+    <label><span data-text="serial_number"></span><input name="serial_number" autocomplete="off"></label>
+    <label><span data-text="device_key"></span><input name="device_key" type="password" autocomplete="new-password" data-secret="has_device_key"></label>
+    <label class="wide"><span data-text="certificate_pem"></span><textarea name="certificate_pem" spellcheck="false" data-secret="has_certificate"></textarea></label>
+  </fieldset>
+  <fieldset>
+    <legend data-text="measuring"></legend>
+    <label><span data-text="sample_interval_ms"></span><input name="sample_interval_ms" type="number"></label>
+    <label><span data-text="record_interval_s"></span><input name="record_interval_s" type="number"></label>
+    <label><span data-text="send_interval_s"></span><input name="send_interval_s" type="number"></label>
+    <label><span data-text="session_current_a"></span><input name="session_current_a" type="number" step="any"></label>
+    <label><span data-text="session_hold_s"></span><input name="session_hold_s" type="number"></label>
+  </fieldset>
+  <fieldset>
+    <legend data-text="calibration"></legend>
+    <label><span data-text="voltage_gain"></span><input name="voltage_gain" type="number" step="any"></label>
+    <label><span data-text="voltage_offset_v"></span><input name="voltage_offset_v" type="number" step="any"></label>
+    <label><span data-text="current_gain"></span><input name="current_gain" type="number" step="any"></label>
+    <label><span data-text="current_offset_a"></span><input name="current_offset_a" type="number" step="any"></label>
+  </fieldset>
+  <div class="row"><button class="primary" data-text="save"></button><span id="message" role="status"></span></div>
+</form>
+
+<h2 data-text="device"></h2>
+<div class="row">
+  <button type="button" id="send" data-text="send"></button>
+  <button type="button" id="restart" data-text="restart"></button>
+  <button type="button" id="reset" class="danger" data-text="reset"></button>
+</div>
+
+<script>
+const TEXTS = {
+  uk: {
+    language: "English", state: "Стан", settings: "Налаштування", server: "Сервер",
+    measuring: "Вимірювання", calibration: "Калібрування", device: "Пристрій",
+    wifi_ssid: "Назва мережі", wifi_password: "Пароль", power_saving: "Вимикати Wi-Fi між передаваннями",
+    server_url: "Адреса API", serial_number: "Серійний номер", device_key: "Ключ пристрою",
+    certificate_pem: "Сертифікат сервера (PEM)", sample_interval_ms: "Інтервал вимірювання, мс (200–1000)",
+    record_interval_s: "Інтервал запису, с (5–300)", send_interval_s: "Інтервал передавання, с (5–300)",
+    session_current_a: "Струм початку сеансу, А", session_hold_s: "Час підтвердження сеансу, с",
+    voltage_gain: "Множник напруги", voltage_offset_v: "Поправка напруги, В",
+    current_gain: "Множник струму", current_offset_a: "Поправка струму, А",
+    save: "Зберегти", send: "Передати зараз", restart: "Перезапустити", reset: "Початкові налаштування",
+    kept: "збережено, введіть нове, щоб замінити",
+    voltage: "Напруга", current: "Струм", power: "Потужність", temperature: "Температура",
+    mains: "Електромережа", session: "Сеанс", energy: "Енергія сеансу", queue: "Записів у буфері",
+    lost: "Втрачено записів", outliers: "Відкинуто викидів", link: "Зв'язок із сервером",
+    last_sent: "Останнє передавання", wifi: "Wi-Fi", uptime: "Час роботи", clock: "Час пристрою",
+    firmware: "Версія програми", sensor_error: "давач не відповідає", present: "є", absent: "відсутня",
+    active: "триває", inactive: "не активний", no_data: "немає даних", unsynchronized: "не синхронізовано",
+    not_configured: "не налаштовано", no_wifi: "немає Wi-Fi", waiting_for_clock: "очікування точного часу",
+    online: "дані передано", server_unavailable: "сервер недоступний", key_rejected: "ключ відхилено",
+    data_rejected: "дані відхилено", saved: "Збережено", invalid: "Перевірте позначені поля",
+    failed: "Не вдалося зв'язатися з пристроєм", accepted: "Команду прийнято",
+    confirm_reset: "Вилучити всі налаштування та непередані записи?",
+  },
+  en: {
+    language: "Українська", state: "Status", settings: "Settings", server: "Server",
+    measuring: "Measurement", calibration: "Calibration", device: "Device",
+    wifi_ssid: "Network name", wifi_password: "Password", power_saving: "Turn Wi-Fi off between uploads",
+    server_url: "API address", serial_number: "Serial number", device_key: "Device key",
+    certificate_pem: "Server certificate (PEM)", sample_interval_ms: "Sampling interval, ms (200–1000)",
+    record_interval_s: "Record interval, s (5–300)", send_interval_s: "Upload interval, s (5–300)",
+    session_current_a: "Session start current, A", session_hold_s: "Session confirmation time, s",
+    voltage_gain: "Voltage gain", voltage_offset_v: "Voltage offset, V",
+    current_gain: "Current gain", current_offset_a: "Current offset, A",
+    save: "Save", send: "Upload now", restart: "Restart", reset: "Factory reset",
+    kept: "stored, type a new value to replace",
+    voltage: "Voltage", current: "Current", power: "Power", temperature: "Temperature",
+    mains: "Mains power", session: "Session", energy: "Session energy", queue: "Buffered records",
+    lost: "Lost records", outliers: "Outliers removed", link: "Server link",
+    last_sent: "Last upload", wifi: "Wi-Fi", uptime: "Uptime", clock: "Device time",
+    firmware: "Firmware version", sensor_error: "sensor not responding", present: "present", absent: "absent",
+    active: "active", inactive: "inactive", no_data: "no data", unsynchronized: "not synchronized",
+    not_configured: "not configured", no_wifi: "no Wi-Fi", waiting_for_clock: "waiting for clock",
+    online: "data uploaded", server_unavailable: "server unavailable", key_rejected: "key rejected",
+    data_rejected: "data rejected", saved: "Saved", invalid: "Check the highlighted fields",
+    failed: "Cannot reach the device", accepted: "Command accepted",
+    confirm_reset: "Delete all settings and unsent records?",
+  },
+};
+const REFRESH_MS = 2000;
+const form = document.getElementById("form");
+let language = localStorage.getItem("language") || (navigator.language.startsWith("uk") ? "uk" : "en");
+let status = null;
+let settings = null;
+
+const text = (key) => TEXTS[language][key];
+const locale = () => (language === "uk" ? "uk-UA" : "en-US");
+const number = (value, digits) =>
+  value.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const dateTime = (seconds) => new Date(seconds * 1000).toLocaleString(locale());
+
+function duration(seconds) {
+  const parts = [seconds / 3600, (seconds / 60) % 60, seconds % 60];
+  return parts.map((part) => String(Math.floor(part)).padStart(2, "0")).join(":");
+}
+
+function temperature(celsius) {
+  if (celsius === undefined) return text("sensor_error");
+  // В англійській локалізації температуру подано у шкалі Фаренгейта.
+  return language === "uk" ? `${number(celsius, 1)} °C` : `${number(celsius * 9 / 5 + 32, 1)} °F`;
+}
+
+function showStatus() {
+  if (!status) return;
+  const measured = (value, digits, unit) =>
+    status.is_power_sensor_ok ? `${number(value, digits)} ${unit}` : text("sensor_error");
+  const items = {
+    voltage: measured(status.voltage_v, 2, language === "uk" ? "В" : "V"),
+    current: measured(status.current_a, 3, language === "uk" ? "А" : "A"),
+    power: measured(status.power_w, 2, language === "uk" ? "Вт" : "W"),
+    temperature: temperature(status.temperature_c),
+    mains: text(status.is_mains_present ? "present" : "absent"),
+    session: `${text(status.is_session_active ? "active" : "inactive")}, ${duration(status.session_duration_s)}`,
+    energy: `${number(status.session_energy_wh, 3)} ${language === "uk" ? "Вт·год" : "Wh"}`,
+    link: text(status.link),
+    queue: `${number(status.queue_size, 0)} / ${number(status.queue_capacity, 0)}`,
+    lost: number(status.lost_records, 0),
+    outliers: number(status.outliers, 0),
+    last_sent: status.last_sent_at ? dateTime(status.last_sent_at) : text("no_data"),
+    wifi: status.wifi_ssid ? `${status.wifi_ssid}, ${status.wifi_rssi} dBm` : text("no_wifi"),
+    clock: status.time ? dateTime(status.time) : text("unsynchronized"),
+    uptime: duration(status.uptime_s),
+    firmware: status.firmware_version,
+  };
+  document.getElementById("status").replaceChildren(...Object.entries(items).map(([key, value]) => {
+    const row = document.createElement("div");
+    const name = document.createElement("dt");
+    const content = document.createElement("dd");
+    name.textContent = text(key);
+    content.textContent = value;
+    row.append(name, content);
+    return row;
+  }));
+}
+
+function showSettings() {
+  if (!settings) return;
+  for (const field of form.elements) {
+    if (!field.name) continue;
+    if (field.dataset.secret) {
+      field.value = "";
+    } else if (field.type === "checkbox") {
+      field.checked = settings[field.name];
+    } else if (field.type === "number") {
+      field.value = Number(settings[field.name].toFixed(4));
+    } else {
+      field.value = settings[field.name];
+    }
+  }
+  showPlaceholders();
+}
+
+function showPlaceholders() {
+  if (!settings) return;
+  for (const field of form.querySelectorAll("[data-secret]")) {
+    field.placeholder = settings[field.dataset.secret] ? text("kept") : "";
+  }
+}
+
+function showTexts() {
+  document.documentElement.lang = language;
+  document.getElementById("language").textContent = text("language");
+  for (const element of document.querySelectorAll("[data-text]")) {
+    element.textContent = text(element.dataset.text);
+  }
+  showPlaceholders();
+  showStatus();
+}
+
+function showMessage(key) {
+  document.getElementById("message").textContent = key ? text(key) : "";
+}
+
+async function call(method, path, body) {
+  const options = { method, headers: { "Content-Type": "application/json" } };
+  if (method !== "GET") options.body = JSON.stringify(body ?? {});
+  const response = await fetch(path, options);
+  return { status: response.status, data: await response.json() };
+}
+
+async function refreshStatus() {
+  try {
+    const response = await call("GET", "/api/status");
+    status = response.data;
+    showStatus();
+  } catch {
+    showMessage("failed");
+  }
+  setTimeout(refreshStatus, REFRESH_MS);
+}
+
+/// Збирає змінені поля: порожнє секретне поле означає «залишити попереднє».
+function readChanges() {
+  const changes = {};
+  for (const field of form.elements) {
+    if (!field.name || (field.dataset.secret && !field.value)) continue;
+    if (field.type === "checkbox") changes[field.name] = field.checked;
+    else if (field.type === "number") changes[field.name] = field.valueAsNumber;
+    else changes[field.name] = field.name === "certificate_pem" ? field.value : field.value.trim();
+  }
+  return changes;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const { status: code, data } = await call("PUT", "/api/settings", readChanges());
+    const invalid = data.fields ?? [];
+    for (const field of form.elements) {
+      if (field.name) field.setAttribute("aria-invalid", invalid.includes(field.name));
+    }
+    if (code === 200) {
+      settings = data;
+      showSettings();
+    }
+    showMessage(code === 200 ? "saved" : "invalid");
+  } catch {
+    showMessage("failed");
+  }
+});
+
+async function runCommand(path) {
+  try {
+    await call("POST", path);
+    showMessage("accepted");
+  } catch {
+    showMessage("failed");
+  }
+}
+
+document.getElementById("send").onclick = () => runCommand("/api/send");
+document.getElementById("restart").onclick = () => runCommand("/api/restart");
+document.getElementById("reset").onclick = () => {
+  if (confirm(text("confirm_reset"))) runCommand("/api/factory-reset");
+};
+document.getElementById("language").onclick = () => {
+  language = language === "uk" ? "en" : "uk";
+  localStorage.setItem("language", language);
+  showTexts();
+};
+
+showTexts();
+call("GET", "/api/settings").then(({ data }) => {
+  settings = data;
+  showSettings();
+  refreshStatus();
+}, () => showMessage("failed"));
+</script>
+</body>
+</html>
